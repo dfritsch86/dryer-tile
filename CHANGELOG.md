@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.0 (2027-01-01)
+
+- Compare programs and drying targets without changing the dryer. Choose which targets to show in the editor.
+- Use the power button beside the program readings. Stopping a running cycle or switching off during it asks for confirmation.
+
 ## 0.2.0 (2027-01-01)
 
 - Keep the program and dryer readings side by side with shorter time labels.

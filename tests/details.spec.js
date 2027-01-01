@@ -42,7 +42,6 @@ test('Dryer rows open their own entities', async ({ card }) => {
     ['Gentle', 'switch', 'laundry_gentle'],
     ['Half load', 'switch', 'half_load'],
     ['Speed Perfect', 'switch', 'laundry_speed_perfect'],
-    ['Power', 'switch', 'power_state'],
   ]);
   await card.enter('Settings');
   await check([
@@ -135,8 +134,8 @@ test('Dryer remote permissions, optional IP, warnings and wrinkle controls', asy
   await simulate({ remote: 'on' });
   await expect(main).toContainText('Enable remote start');
   await expect(main.locator('.dryer-actions')).toBeHidden();
-  await expect(main).toContainText('Est. duration 2 hr 15 min');
-  await expect(main).toContainText('Est. end time');
+  await expect(main).toContainText('Duration 2h 15m');
+  await expect(main).toContainText('Ends');
   await card.dialog.evaluate(dialog => {
     const id = dialog._d.operation.entity_id;
     dialog._hass.states[id] = { ...dialog._hass.states[id], state: 'run' };
@@ -144,7 +143,7 @@ test('Dryer remote permissions, optional IP, warnings and wrinkle controls', asy
   });
   await expect(main.locator('.dryer-actions ha-control-button:visible')).toHaveCount(2);
   for (const label of ['Pause', 'Stop']) await expect(main.getByText(label, { exact: true })).toBeVisible();
-  await expect(main).not.toContainText('Est. duration');
+  await expect(main).not.toContainText('Duration');
   await card.dialog.evaluate(dialog => {
     const id = dialog._d.operation.entity_id;
     dialog._hass.states[id] = { ...dialog._hass.states[id], state: 'ready' };
@@ -312,7 +311,9 @@ test('Dryer estimates stay together through a program change', async ({ card }) 
   await card.popUp();
   const estimates = card.dialog.locator('.dryer-estimate');
   const before = await estimates.innerText();
-  expect(before).toContain('2 hr 15 min');
+  await expect(estimates.locator('time')).toHaveAttribute('aria-label', '2 hr 15 min');
+  await expect(estimates.locator('time sup')).toHaveText(['h', 'm']);
+  expect(before).toContain('2h 15m');
   const during = await card.dialog.evaluate(dialog => {
     for (const stop of dialog._stops) stop();
     const states = { ...dialog._hass.states };
@@ -329,18 +330,18 @@ test('Dryer estimates stay together through a program change', async ({ card }) 
     return [requested, visible()];
   });
   for (const pair of during) {
-    expect(pair[0]).toBe('2 hr 15 min');
+    expect(pair[0]).toBe('2h 15m');
     expect(pair[1]).toBeTruthy();
     expect(before).toContain(pair[1]);
   }
-  await expect(estimates).toHaveText(/2 hr 15 min/);
+  await expect(estimates).toHaveText(/2h 15m/);
   await card.dialog.evaluate(dialog => {
     const id = dialog._d.mapping.estimate;
     dialog._hass.states[id] = { ...dialog._hass.states[id], state: '1.5' };
     dialog.refresh();
   });
-  await expect(estimates).toContainText('1 hr 30 min');
-  await expect(estimates).toContainText('Est. end time');
+  await expect(estimates).toContainText('1h 30m');
+  await expect(estimates).toContainText('Ends');
 });
 
 require('./test.js').nativeBehavior(test, async (card, popup = true) => {
@@ -360,4 +361,178 @@ test('Native behavior after renaming the dryer in the device registry', async ({
   });
   await expect(card.tile().locator('.name').first()).toHaveText('Laundry');
   await expect(card.dialog.locator('ha-adaptive-dialog').first()).toHaveJSProperty('headerTitle', 'Laundry');
+});
+
+test('Browser Back from a submenu', async ({ card, page }) => {
+  await card.open('home');
+  await card.popUp();
+  await card.enter('Device');
+  await require('./test.js').browserBack(page);
+  await expect(card.row('Device')).toBeVisible();
+});
+
+test('Browser Back returns one level at a time and closes only at the root', async ({ card, page }) => {
+  const { browserBack } = require('./test.js');
+  await card.open('home');
+  await card.popUp();
+  await card.enter('Device');
+  await card.enter('Connection');
+  await expect(card.details).toBeVisible();
+  // Use a real browser edge swipe for each nested level.
+  const session = await page.context().newCDPSession(page);
+  const edgeSwipe = async () => {
+    await require('./test.js').still(card.back);
+    const box = await card.back.boundingBox();
+    const y = box.y + box.height / 2;
+    const touch = (type, x) => session.send('Input.dispatchTouchEvent', {
+      type, touchPoints: x ? [{ x, y }] : [],
+    });
+    await touch('touchStart', 4);
+    for (const x of [38, 82, 150, 230, 340, 399]) await touch('touchMove', x);
+    await touch('touchEnd');
+  };
+  await edgeSwipe();
+  await expect(card.details).toHaveCount(0);
+  await expect(card.row('Connection')).toBeVisible();
+  await edgeSwipe();
+  await session.detach();
+  await expect(card.row('Device')).toBeVisible();
+  await expect(card.back).toHaveCount(0);
+  await browserBack(page);
+  await expect(card.dialog).toHaveCount(0);
+  await expect(card.tile()).toBeVisible();
+});
+
+test('Dryer header power rechecks the cycle before switching off', async ({ card }) => {
+  await card.open('home');
+  await card.popUp();
+  const power = card.dialog.locator('.header-power');
+  await expect(power).toHaveAccessibleName('Power');
+  await expect(card.row('Power')).toBeHidden();
+  await card.dialog.evaluate(dialog => {
+    for (const stop of dialog._stops) stop();
+    const { operation, mapping } = dialog._d;
+    const states = { ...dialog._hass.states, [operation.entity_id]: { ...operation, state: 'run' } };
+    dialog.calls = [];
+    dialog._hass = { ...dialog._hass, states, callService: async (...args) => dialog.calls.push(args) };
+    dialog.setPower = state => {
+      states[mapping.power] = { ...states[mapping.power], state };
+      dialog.refresh();
+    };
+    dialog.setPower('on');
+  });
+  const calls = () => card.dialog.evaluate(d => d.calls);
+  await power.click();
+  await expect(card.dialog.getByText('Turn off the dryer and stop this cycle?')).toBeVisible();
+  expect(await calls()).toEqual([]);
+  await card.dialog.getByText('Cancel', { exact: true }).click();
+  await expect(card.dialog.locator('ha-dialog')).toHaveCount(0);
+  expect(await calls()).toEqual([]);
+  await power.click();
+  await card.dialog.getByText('Confirm', { exact: true }).click();
+  const target = { entity_id: 'switch.example_dryer_power_state' };
+  expect(await calls()).toEqual([['switch', 'turn_off', target]]);
+  await card.dialog.evaluate(d => d.setPower('off'));
+  await power.click();
+  expect((await calls())[1]).toEqual(['switch', 'turn_on', target]);
+  await card.dialog.evaluate(d => d.setPower('unavailable'));
+  await expect(power).toHaveJSProperty('disabled', true);
+});
+
+test('Dryer guides explain available choices without changing settings', async ({ card, page }) => {
+  await page.setViewportSize({ width: 320, height: 900 });
+  await card.open('home');
+  await card.popUp();
+  await card.dialog.evaluate(dialog => {
+    for (const stop of dialog._stops) stop();
+    dialog.calls = [];
+    dialog._hass = { ...dialog._hass, callService: async (...args) => dialog.calls.push(args) };
+    dialog.params.config = { ...dialog.params.config, programs: {
+      Cottons: { name: 'Everyday cotton towels and other sturdy fabrics' }, 'Bed linens': { enabled: false },
+    } };
+    dialog.refresh();
+  });
+  const button = key => card.dialog.locator('[aria-controls="' + key + '-guide"]');
+  const program = card.dialog.locator('#program-guide');
+  const target = card.dialog.locator('#target-guide');
+  await expect(program).toBeHidden();
+  await button('program').click();
+  await expect(program).toBeVisible();
+  await expect(program.locator('.guide-name').first()).toContainText('Everyday cotton');
+  await expect(program.locator('.guide-load').first()).toHaveText('9 kg');
+  await expect(program).not.toContainText('Bed linens');
+  await expect(program).not.toContainText('Long program name');
+  expect(await program.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+  await card.dialog.evaluate(dialog => {
+    const h = dialog._hass, id = h.entities[dialog.params.config.entity].device_id;
+    dialog._hass = { ...h, devices: { ...h.devices, [id]: { ...h.devices[id], model_id: 'Other' } } };
+    dialog.refresh();
+  });
+  await expect(program.locator('.guide-load')).toHaveCount(0);
+  await card.dialog.evaluate(dialog => {
+    const id = dialog._d.mapping.program;
+    const st = dialog._hass.states[id];
+    const options = ['cotton_cotton_cotton', 'outdoor_outdoor_sportswear', 'maintenancecare2_maintenancecare2_depthcare',
+      'shirtblouses_shirtblouses_shirtblouses', 'unknown'].map(suffix => 'laundrycare_dryer_program_' + suffix);
+    dialog._hass.states[id] = { ...st, attributes: { ...st.attributes, options } };
+    dialog.refresh();
+  });
+  await expect(program.locator('.guide-name')).toHaveCount(4);
+  await expect(program).toContainText('up to five');
+  await expect(program).toContainText('without interruption');
+  await expect(program.locator('.guide-selected')).toHaveCount(0);
+  await button('program').click();
+  await expect(program).toBeHidden();
+  await button('target').click();
+  await expect(target.locator('.guide-name')).toHaveCount(3);
+  await expect(target.locator('.guide-name').first()).toContainText('Cupboard dry');
+  await expect(target.locator('.guide-selected')).toHaveText('Selected');
+  await card.dialog.evaluate(dialog => {
+    const id = dialog._d.mapping.target;
+    const st = dialog._hass.states[id];
+    dialog._hass.states = { ...dialog._hass.states, [id]: { ...st, state: 'irondry',
+      attributes: { ...st.attributes, readonly: true, options: ['irondry', 'gentledry', 'extradry'] } } };
+    dialog.refresh();
+  });
+  await expect(target.locator('.guide-name')).toHaveCount(1);
+  await expect(target).toContainText('slightly damp');
+  await card.dialog.evaluate(dialog => {
+    const id = dialog._d.mapping.target;
+    dialog._hass.states[id] = { ...dialog._hass.states[id], state: 'unavailable', attributes: {} };
+    dialog.refresh();
+  });
+  await expect(target).toBeHidden();
+  await expect(button('target')).toBeHidden();
+  expect(await card.dialog.evaluate(d => d.calls)).toEqual([]);
+});
+
+test('Dryer target filter limits the menu, guide and commands', async ({ card }) => {
+  await card.open('home');
+  await card.popUp();
+  const result = await card.dialog.evaluate(dialog => {
+    for (const stop of dialog._stops) stop();
+    const calls = [];
+    const id = dialog._d.mapping.target;
+    const st = dialog._hass.states[id];
+    const options = ['irondry', 'gentledry', 'cupboarddry', 'cupboarddryplus', 'extradry'];
+    dialog._hass = { ...dialog._hass, callService: async (...args) => calls.push(args),
+      states: { ...dialog._hass.states, [id]: { ...st, state: 'cupboarddry', attributes: { ...st.attributes, options } } } };
+    const menu = () => dialog.shadowRoot.querySelector('[aria-controls="target-guide"]').parentNode.querySelector('ha-control-select-menu');
+    const show = drying_targets => {
+      dialog.params.config = { ...dialog.params.config, drying_targets };
+      dialog.refresh();
+      return menu().options.map(o => o.value);
+    };
+    const all = show([]);
+    const filtered = show(['irondry', 'cupboarddry', 'cupboarddryplus', 'missing']);
+    const limited = show(['irondry', 'cupboarddry']);
+    menu().dispatchEvent(new CustomEvent('wa-select', { detail: { item: { value: 'extradry' } } }));
+    return { all, filtered, limited, calls };
+  });
+  expect(result.all).toHaveLength(5);
+  expect(result.filtered).toEqual(['irondry', 'cupboarddry', 'cupboarddryplus']);
+  expect(result.limited).toEqual(['irondry', 'cupboarddry']);
+  expect(result.calls).toEqual([]);
+  await card.dialog.locator('[aria-controls="target-guide"]').click();
+  await expect(card.dialog.locator('#target-guide .guide-name')).toHaveCount(2);
 });

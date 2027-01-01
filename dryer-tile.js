@@ -6,7 +6,7 @@
 (() => {
   'use strict';
 
-  const VERSION = '0.2.0';
+  const VERSION = '0.3.0';
 
   // ================================================================ helpers
 
@@ -260,6 +260,64 @@
       .${name}-labels:has(> .${name}-estimate:not([hidden])) { column-gap: 8px; grid-template-columns: minmax(0, 1fr) var(--reading-width, 58%); }
     }
   `;
+  // Keep the localized duration as the accessible name. The small units sit
+  // above the baseline without changing the height of the readings.
+  const HEADER_DURATION_STYLE = `
+    .header-duration { white-space: nowrap; }
+    .header-duration sup { font-size: .58em; line-height: 0; vertical-align: baseline;
+      position: relative; top: -.56em; margin-inline-start: .06em; }
+  `;
+
+  function headerDuration(minutes, label, language) {
+    const time = el('time', 'header-duration', { dateTime: 'PT' + minutes + 'M', ariaLabel: label });
+    const hours = Math.floor(minutes / 60);
+    const rest = minutes % 60;
+    const add = (value, unit) => time.append(formatNumber(value, language), el('sup', '', { textContent: unit }));
+    if (hours) add(hours, 'h');
+    if (hours && rest) time.append(' ');
+    if (rest || !hours) add(rest, 'm');
+    return time;
+  }
+  // Let the status and the readings wrap as units. Reserve the trailing 42 px
+  // for power even when a long scene name pushes the readings to a second line.
+  const powerHeadingStyle = (name) => headingStyle(name) + `
+    .power-heading { position: relative; container: heading / inline-size; flex-wrap: wrap;
+      gap: 10px 12px; --power-space: 54px; }
+    .power-heading:has(.header-power[hidden]) { --power-space: 0px; }
+    .power-heading .header-power { position: absolute; inset-inline-end: 0; top: min(50%, 31px); transform: translateY(-50%);
+      width: 42px; height: 42px; pointer-events: auto; }
+    .power-heading .header-power[hidden], .power-heading [hidden] { display: none; }
+    .power-heading .heading-status { display: flex; align-items: center; gap: 12px; min-height: 42px;
+      flex: 100 1 max-content; min-width: 0; max-width: calc(100% - var(--power-space)); }
+    .power-heading .${name}-labels { flex: 1 1 auto; }
+    .power-heading .${name}-estimate { flex: 1 1 max-content; min-width: 144px;
+      max-width: calc(100% - var(--power-space)); margin-inline-end: var(--power-space); line-height: 20px; }
+    .power-heading .${name}-estimate strong { font-size: 16px; overflow-wrap: anywhere; }
+    .power-heading .${name}-estimate > div { overflow-wrap: anywhere; }
+    @container heading (max-width: 339px) {
+      .power-heading .header-power { top: 3px; transform: none; }
+      .power-heading .${name}-estimate { flex-basis: 100%; max-width: 100%; margin: 0;
+        grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 12px; }
+      .power-heading .${name}-estimate > div { flex-direction: column; gap: 2px; line-height: 18px; }
+      .power-heading .${name}-estimate strong { max-width: 100%; font-size: 17px; line-height: 20px; text-align: start; }
+    }
+  `;
+
+  function powerHeading(root, status, readings, toggle) {
+    root.classList.add('power-heading');
+    status.classList.add('heading-status');
+    const power = el('ha-control-button', 'header-power');
+    power.append(el('ha-icon', '', { icon: 'mdi:power' }));
+    power.onclick = () => {
+      if (power.isConnected && !power.hidden && !power.disabled) toggle();
+    };
+    root.append(status, readings, power);
+    return (label, available, supported = true) => {
+      power.label = power.ariaLabel = label;
+      power.hidden = !supported;
+      power.disabled = !available || !supported;
+    };
+  }
   // ================================================================ controls of the pop-up
 
   // A control shows the chosen value until the device has reported it, for a few seconds at most.
@@ -753,6 +811,13 @@
     }
 
     closeDialog() {
+      // On browser or Companion Back, HA has already popped its dialog entry.
+      // Restore just that entry and tell the manager to keep us on its stack.
+      if (this._dialog?.open && this._views.length > 1 && history.state?.opensDialog) {
+        history.pushState({ dialog: this.localName }, '');
+        this._goBack();
+        return false;
+      }
       if (this._dialog) this._dialog.open = false;
       return true;
     }
@@ -1137,8 +1202,127 @@
     };
   };
 
+  // Short summaries of Bosch's program guide and the WRB247C40 manual, sections 8, 12, 14 and 16.
+  // Keep the language order used by text.js. The keys describe choices, never commands.
+  const guideText = {
+    programGuide: ['Program guide', 'Programmhilfe', 'Guía de programas', 'Guide des programmes', 'Guida ai programmi', 'Programmagids'],
+    targetGuide: ['Drying target guide', 'Hilfe zum Trockenziel', 'Guía de secado', 'Guide de séchage', 'Guida ai livelli di asciugatura', 'Gids voor droogtegraden'],
+    maxLoad: ['Max. dry load', 'Max. Trockengewicht', 'Carga seca máx.', 'Poids sec max.', 'Carico asciutto max.', 'Max. droog gewicht'],
+    selectedChoice: ['Selected', 'Gewählt', 'Selección', 'Sélection', 'In uso', 'Gekozen'],
+    guide_irondry: [
+      'Leaves single-layer items slightly damp for ironing. Iron or hang them up promptly to reduce creasing.',
+      'Einlagige Wäsche bleibt leicht feucht. Gleich bügeln oder aufhängen, damit sie weniger knittert.',
+      'Deja las prendas de una capa algo húmedas. Plánchalas o cuélgalas enseguida para evitar arrugas.',
+      'Le linge simple épaisseur reste légèrement humide. Repassez-le ou suspendez-le aussitôt pour éviter les plis.',
+      'I capi a uno strato restano leggermente umidi. Stirali o appendili subito per limitare le pieghe.',
+      'Laat enkellaags wasgoed licht vochtig. Strijk het meteen of hang het op om kreuken te beperken.'],
+    guide_cupboarddry: [
+      'For everyday, single-layer items you want to put away without ironing.',
+      'Für normale, einlagige Wäsche, die ohne Bügeln in den Schrank kommt.',
+      'Para prendas de una capa que quieras guardar sin planchar.',
+      'Pour ranger le linge courant simple épaisseur sans le repasser.',
+      'Per riporre i capi di tutti i giorni a uno strato senza stirarli.',
+      'Voor dagelijks wasgoed van één laag dat je zonder strijken wilt opbergen.'],
+    guide_cupboarddryplus: [
+      'For thick or layered items that stay damp in places after a standard cycle.',
+      'Für dicke oder mehrlagige Stücke, die sonst stellenweise feucht bleiben.',
+      'Para prendas gruesas o de varias capas que suelen quedar húmedas en algunas zonas.',
+      'Pour les articles épais ou à plusieurs couches qui restent humides par endroits.',
+      'Per capi spessi o a più strati che tendono a restare umidi in alcuni punti.',
+      'Voor dik of meerlaags wasgoed dat plaatselijk vochtig blijft.'],
+    guide_cotton: [
+      'For sturdy, heat-resistant cotton or linen. Choose cupboard dry for single layers or iron dry if you plan to iron them.',
+      'Für robuste, hitzebeständige Baumwolle und Leinen. Schranktrocken für einlagige Wäsche, bügeltrocken zum anschließenden Bügeln.',
+      'Para algodón o lino resistentes al calor. Elige secado para guardar o para planchar según lo que vayas a hacer después.',
+      'Pour le coton et le lin résistants à la chaleur. Choisissez prêt à ranger pour une seule épaisseur ou prêt à repasser avant le repassage.',
+      'Per cotone e lino resistenti al calore. Scegli pronto armadio per i capi a uno strato o pronto stiro se devi stirarli.',
+      'Voor stevig, hittebestendig katoen en linnen. Kies kastdroog voor één laag of strijkdroog als je wilt strijken.'],
+    guide_cottoneco: [
+      'For sturdy cotton and linen. Choose this energy-saving cycle for a normal load of wet cotton.',
+      'Für robuste Baumwolle und Leinen. Spart Energie beim Trocknen normal nasser Baumwolle.',
+      'Para algodón y lino resistentes. Ahorra energía al secar algodón con humedad normal.',
+      'Pour le coton et le lin résistants. Économise de l’énergie pour une charge de coton normalement humide.',
+      'Per cotone e lino resistenti. Risparmia energia con un carico di cotone normalmente umido.',
+      'Voor stevig katoen en linnen. Bespaart energie bij normaal nat katoen.'],
+    guide_bedlinens: [
+      'For cotton sheets, duvet covers and pillowcases. The drum motion helps large pieces dry.',
+      'Für Laken, Bett- und Kissenbezüge aus Baumwolle. Die Trommelbewegung ist auf große Stücke abgestimmt.',
+      'Para sábanas y fundas de algodón. El tambor adapta el movimiento a las prendas grandes.',
+      'Pour draps, housses de couette et taies en coton. Le mouvement du tambour facilite le séchage des grandes pièces.',
+      'Per lenzuola, copripiumini e federe di cotone. Il cestello si muove in modo adatto ai capi grandi.',
+      'Voor katoenen lakens, dekbedovertrekken en slopen. De trommelbeweging is afgestemd op grote stukken.'],
+    guide_shirtblouses: [
+      'For cotton, linen, synthetics or blends. Dry up to five at once, then hang or iron them to distribute the remaining moisture evenly.',
+      'Für Baumwolle, Leinen, Synthetik oder Mischgewebe. Bis zu fünf Stück trocknen, dann aufhängen oder bügeln, damit sich die Restfeuchte verteilt.',
+      'Para algodón, lino, sintéticos o mezclas. Seca hasta cinco prendas y cuélgalas o plánchalas para repartir la humedad.',
+      'Pour coton, lin, synthétiques ou mélanges. Séchez cinq pièces au maximum puis suspendez-les ou repassez-les pour répartir l’humidité.',
+      'Per cotone, lino, sintetici o misti. Asciuga fino a cinque capi, poi appendili o stirali per distribuire l’umidità residua.',
+      'Voor katoen, linnen, synthetische stoffen of mengsels. Droog maximaal vijf stuks en hang ze daarna op of strijk ze om het vocht te verdelen.'],
+    guide_towels: [
+      'For sturdy cotton or linen towels and bathrobes. Shake out each item before loading.',
+      'Für robuste Handtücher und Bademäntel aus Baumwolle oder Leinen. Vor dem Einlegen einzeln ausschütteln.',
+      'Para toallas y albornoces resistentes de algodón o lino. Sacude cada pieza antes de cargarla.',
+      'Pour serviettes et peignoirs résistants en coton ou lin. Secouez chaque pièce avant le chargement.',
+      'Per asciugamani e accappatoi resistenti in cotone o lino. Scuoti ogni capo prima di caricarlo.',
+      'Voor stevige katoenen of linnen handdoeken en badjassen. Schud elk stuk eerst uit.'],
+    guide_synthetic: [
+      'For synthetics and blends such as polyester or nylon. Check the care label for heat restrictions.',
+      'Für Kunstfasern wie Polyester oder Nylon und Mischgewebe. Temperaturhinweise auf dem Etikett beachten.',
+      'Para sintéticos como poliéster o nailon y mezclas. Consulta la temperatura en la etiqueta.',
+      'Pour synthétiques et mélanges, dont polyester et nylon. Vérifiez la température sur l’étiquette.',
+      'Per sintetici come poliestere o nylon e tessuti misti. Controlla la temperatura in etichetta.',
+      'Voor synthetische stoffen zoals polyester of nylon en gemengde stoffen. Controleer de temperatuur op het label.'],
+    guide_mix: ['For loads combining cotton and synthetics.', 'Für gemischte Ladungen aus Baumwolle und Synthetik.', 'Para cargas de algodón y sintéticos juntos.', 'Pour sécher ensemble coton et synthétiques.', 'Per carichi di cotone e sintetici insieme.', 'Voor katoen en synthetische stoffen in één lading.'],
+    guide_delicates: ['For delicate satin, synthetics and blends suitable for tumble drying.', 'Für trocknergeeignete empfindliche Stücke aus Satin, Synthetik und Mischgewebe.', 'Para satén, sintéticos y mezclas delicadas aptas para secadora.', 'Pour satin, synthétiques et mélanges délicats adaptés au sèche-linge.', 'Per raso, sintetici e misti delicati adatti all’asciugatrice.', 'Voor kwetsbaar satijn, synthetische en gemengde stoffen die in de droger mogen.'],
+    guide_hygiene: ['For sturdy cotton and linen that can withstand a boil wash when extra hygiene matters.', 'Für kochfeste Baumwolle und Leinen bei erhöhtem Hygienebedarf.', 'Para algodón y lino aptos para lavado a alta temperatura cuando buscas más higiene.', 'Pour le coton et le lin résistants à l’ébullition quand une hygiène renforcée est souhaitée.', 'Per cotone e lino resistenti al lavaggio a bollitura quando serve più igiene.', 'Voor kookbestendig katoen en linnen als extra hygiëne gewenst is.'],
+    guide_sportswear: ['For quick-drying sportswear in microfibre or synthetic fabrics.', 'Für schnell trocknende Sportkleidung aus Mikrofaser oder Synthetik.', 'Para ropa deportiva de secado rápido de microfibra o fibras sintéticas.', 'Pour vêtements de sport à séchage rapide en microfibre ou synthétique.', 'Per capi sportivi ad asciugatura rapida in microfibra o sintetico.', 'Voor sneldrogende sportkleding van microvezels of synthetische stoffen.'],
+    guide_silentdry: ['A quieter cycle for sturdy cotton and linen.', 'Für leises Trocknen robuster Baumwolle und Leinen.', 'Secado silencioso de algodón y lino resistentes.', 'Séchage silencieux du coton et du lin résistants.', 'Asciugatura silenziosa per cotone e lino resistenti.', 'Stillere cyclus voor stevig katoen en linnen.'],
+    guide_wool: ['For washable wool suitable for tumble drying. Remove promptly at the end.', 'Für waschbare, trocknergeeignete Wolle. Nach Programmende sofort entnehmen.', 'Para lana lavable apta para secadora. Retírala al terminar.', 'Pour laine lavable compatible avec le sèche-linge. Retirez-la dès la fin.', 'Per lana lavabile adatta all’asciugatrice. Toglila subito a fine ciclo.', 'Voor wasbare wol die in de droger mag. Haal de wol er direct na afloop uit.'],
+    guide_timewarm: [
+      'Finish drying thick layers or slightly damp items. Stops when time runs out, even if still damp. Excludes wool and silk.',
+      'Zum Nachtrocknen dicker oder leicht feuchter Stücke. Endet nach Zeit, auch bei Restfeuchte. Keine Wolle oder Seide.',
+      'Para terminar de secar prendas gruesas o algo húmedas. Termina al agotarse el tiempo aunque queden húmedas. Sin lana ni seda.',
+      'Pour finir de sécher les articles épais ou légèrement humides. Le cycle se termine à l’heure prévue même si le linge reste humide. Sauf laine et soie.',
+      'Per completare l’asciugatura di capi spessi o umidi. Si ferma allo scadere del tempo anche se restano umidi. Esclude lana e seta.',
+      'Voor het nadrogen van dikke of licht vochtige stukken. Stopt na de ingestelde tijd, ook bij restvocht. Geen wol of zijde.'],
+    guide_timecold: ['Air out clothes without heat. Excludes wool and silk.', 'Zum Lüften ohne Wärme. Keine Wolle oder Seide.', 'Airea sin calor. Sin lana ni seda.', 'Aère à froid. Sauf laine et soie.', 'Arieggia senza calore. Esclude lana e seta.', 'Lucht kleding zonder warmte. Geen wol of zijde.'],
+    guide_super40: ['A short cycle for lightweight cotton and synthetics.', 'Kurzes Programm für leichte Baumwolle und Synthetik.', 'Ciclo breve para algodón ligero y sintéticos.', 'Cycle court pour coton léger et synthétiques.', 'Ciclo breve per cotone leggero e sintetici.', 'Kort programma voor licht katoen en synthetische stoffen.'],
+    guide_jeans: ['For denim clothing.', 'Für Kleidung aus Jeansstoff.', 'Para prendas vaqueras.', 'Pour vêtements en jean.', 'Per capi in denim.', 'Voor spijkerstof.'],
+    guide_woolfinish: ['Briefly pre-dries wool. Expect some moisture to remain.', 'Trocknet Wolle kurz vor. Restfeuchte bleibt erhalten.', 'Preseca la lana brevemente. Queda algo de humedad.', 'Préséchage bref de la laine. Elle reste humide.', 'Preasciuga brevemente la lana lasciandola umida.', 'Droogt wol kort voor. De wol blijft iets vochtig.'],
+    guide_downfeathers: ['For tumble-dryable down jackets and down duvets. Check the care label first.', 'Für trocknergeeignete Daunenjacken und Daunendecken. Pflegeetikett beachten.', 'Para chaquetas y edredones de plumón aptos para secadora. Consulta la etiqueta.', 'Pour vestes et couettes en duvet compatibles avec le sèche-linge. Vérifiez l’étiquette.', 'Per giacche e piumoni adatti all’asciugatrice. Controlla l’etichetta.', 'Voor donsjassen en donsdekbedden die in de droger mogen. Controleer het waslabel.'],
+    guide_inbasket: [
+      'For items that need a drying basket. Check that the basket fits your dryer and follow its loading instructions.',
+      'Für Stücke im Trocknungskorb. Passenden Korb und dessen Beladungshinweise beachten.',
+      'Para prendas que requieren un cesto compatible. Sigue las instrucciones de carga del cesto.',
+      'Pour les articles nécessitant un panier compatible. Suivez les consignes de chargement du panier.',
+      'Per capi che richiedono un cestello compatibile. Segui le istruzioni di carico del cestello.',
+      'Voor stukken die een droogkorf nodig hebben. Gebruik een passende korf en volg de beladingsinstructies.'],
+    guide_pillow: [
+      'For pillows suitable for tumble drying. Shake out the filling afterwards and check the centre for damp spots.',
+      'Für trocknergeeignete Kissen. Danach aufschütteln und die Füllung innen auf Restfeuchte prüfen.',
+      'Para almohadas aptas para secadora. Sacude el relleno después y comprueba si el centro sigue húmedo.',
+      'Pour les oreillers compatibles avec le sèche-linge. Secouez le garnissage et vérifiez si le cœur est humide.',
+      'Per cuscini adatti all’asciugatrice. Scuoti l’imbottitura e verifica se il centro è ancora umido.',
+      'Voor kussens die in de droger mogen. Schud de vulling op en controleer het midden op vocht.'],
+    guide_quickcare: [
+      'Routine appliance care with an empty drum. Follow the preparation steps in the manual when CArE appears.',
+      'Einfache Gerätepflege mit leerer Trommel. Bei CArE die Vorbereitung in der Anleitung beachten.',
+      'Mantenimiento básico con el tambor vacío. Si aparece CArE, sigue la preparación del manual.',
+      'Entretien courant à tambour vide. Si CArE apparaît, suivez les préparatifs du manuel.',
+      'Manutenzione ordinaria a cestello vuoto. Quando appare CArE segui la preparazione nel manuale.',
+      'Normaal apparaatonderhoud met lege trommel. Volg bij CArE de voorbereiding in de handleiding.'],
+    guide_depthcare: [
+      'Intensive cleaning for deposits or odours. Empty the drum, follow the manual and allow the cycle to finish without interruption.',
+      'Intensive Pflege gegen Ablagerungen und Gerüche. Trommel leeren, Anleitung beachten und nicht unterbrechen.',
+      'Limpieza intensiva contra residuos y olores. Vacía el tambor, sigue el manual y no interrumpas el ciclo.',
+      'Nettoyage intensif contre dépôts et odeurs. Videz le tambour, suivez le manuel et laissez le cycle se terminer sans interruption.',
+      'Pulizia intensiva contro residui e odori. Svuota il cestello, segui il manuale e non interrompere il ciclo.',
+      'Intensieve reiniging tegen afzettingen en geuren. Leeg de trommel, volg de handleiding en onderbreek het programma niet.'],
+    guide_connecteddry: ['Uses the last wash to suggest a drying program. Both appliances need Home Connect.', 'Empfiehlt passend zur letzten Wäsche ein Programm. Beide Geräte benötigen Home Connect.', 'Sugiere un programa según el último lavado. Ambos aparatos necesitan Home Connect.', 'Propose un programme selon le dernier lavage. Les deux appareils nécessitent Home Connect.', 'Suggerisce un programma in base all’ultimo lavaggio. Entrambi gli apparecchi richiedono Home Connect.', 'Adviseert een programma op basis van de laatste wasbeurt. Beide apparaten hebben Home Connect nodig.'],
+  };
   // Keep the translations for each label together.
   const translations = {
+    ...guideText,
     programs: ['Programs', 'Programme', 'Programas', 'Programmes', 'Programmi', 'Programma’s'],
     cycleSettings: ['Cycle settings', 'Programmeinstellungen', 'Ajustes del ciclo', 'Réglages du cycle', 'Impostazioni del ciclo', 'Programma-instellingen'],
     favorite: ['Favorite', 'Favorit', 'Favorito', 'Favori', 'Preferito', 'Favoriet'],
@@ -1181,9 +1365,13 @@
     half: ['Half load', 'Halbe Beladung', 'Media carga', 'Demi-charge', 'Mezzo carico', 'Halve belading'],
     speed: ['Speed Perfect', 'Speed Perfect', 'Speed Perfect', 'Speed Perfect', 'Speed Perfect', 'Speed Perfect'],
     estimate: ['Estimated duration {n}', 'Geschätzte Dauer {n}', 'Duración estimada {n}', 'Durée estimée {n}', 'Durata stimata {n}', 'Geschatte duur {n}'],
-    durationLabel: ['Est. duration', 'Gesch. Dauer', 'Duración est.', 'Durée estimée', 'Durata stimata', 'Geschatte duur'],
-    estimatedEnd: ['Est. end time', 'Vorauss. Ende', 'Fin estimado', 'Fin prévue', 'Fine prevista', 'Verwacht einde'],
+    shortDuration: ['Duration', 'Dauer', 'Duración', 'Durée', 'Durata', 'Duur'],
+    shortEnd: ['Ends', 'Ende', 'Fin', 'Fin', 'Fine', 'Einde'],
+    shortRemaining: ['Left', 'Restzeit', 'Restante', 'Restant', 'Residuo', 'Resterend'],
+    powerOffCycle: ['Turn off the dryer and stop this cycle?', 'Trockner ausschalten und Programm stoppen?', '¿Apagar la secadora y detener el ciclo?', 'Éteindre le sèche-linge et arrêter ce cycle ?', 'Spegnere l’asciugatrice e interrompere il ciclo?', 'De droger uitschakelen en dit programma stoppen?'],
     finishIn: ['Finish in', 'Fertig in', 'Finalizar en', 'Fin dans', 'Fine tra', 'Klaar over'],
+    targets: ['Allowed targets', 'Erlaubte Trockenziele', 'Niveles permitidos', 'Niveaux autorisés', 'Livelli consentiti', 'Toegestane droogtegraden'],
+    targetHint: ['Leave empty to show all drying targets.', 'Leer lassen, um alle Trockenziele anzuzeigen.', 'Deja en blanco para mostrar todos los niveles de secado.', 'Laissez vide pour afficher tous les niveaux de séchage.', 'Lascia vuoto per mostrare tutti i livelli di asciugatura.', 'Laat leeg om alle droogtegraden te tonen.'],
     durations: ['Allowed durations', 'Erlaubte Zeiten', 'Duraciones permitidas', 'Durées autorisées', 'Durate consentite', 'Toegestane tijden'],
     durationHint: ['Leave empty for all durations. Off stays available.', 'Leer lassen für alle Zeiten. Aus bleibt verfügbar.', 'Deja en blanco para todas las duraciones. Apagado sigue disponible.', 'Laissez vide pour toutes les durées. Arrêt reste disponible.', 'Lascia vuoto per tutte le durate. Spento resta disponibile.', 'Laat leeg voor alle tijden. Uit blijft beschikbaar.'],
     wrinkle: ['Wrinkle guard', 'Knitterschutz', 'Antiarrugas', 'Antifroissage', 'Antipiega', 'Anti-kreuk'],
@@ -1381,7 +1569,10 @@
     const value = raw(st);
     const offered = key === 'wrinkle' ? wrinkleChoices(st, d.config.wrinkle_durations)
       : domain === 'select' && Array.isArray(st?.attributes.options) ? st.attributes.options : [];
-    const options = key === 'program' ? offered.filter((id) => d.config.programs?.[id]?.enabled !== false) : offered;
+    const targets = d.config.drying_targets;
+    const options = key === 'program' ? offered.filter((id) => d.config.programs?.[id]?.enabled !== false)
+      : key === 'target' && Array.isArray(targets) && targets.length ? offered.filter(id => targets.includes(id))
+      : offered;
     const readonly = st?.attributes.readonly === true || domain === 'sensor';
     const range = domain === 'number' && !!st && ['min', 'max', 'step'].every((item) => Number.isFinite(st.attributes[item])) && st.attributes.step > 0;
     const writable = (key !== 'finishIn' || (d.status === 'ready' && !!d.program)) && !!st && d.connected && !isGone(st) && !readonly && !(key === 'program' && d.off) && (
@@ -1438,9 +1629,10 @@
     const problems = bySeverity(issues);
     const cycle = ['run', 'pause', 'actionrequired', 'error', 'aborting', 'delayedstart'].includes(op) && connected && !off;
     const time = duration(entities.remaining);
+    const remainingMinutes = time === undefined ? undefined : Math.ceil(time / 60000);
     const timeLeft = ['drying', 'paused'].includes(status) && time !== undefined
       ? time === 0 ? formatNumber(0, hass.locale?.language, { style: 'unit', unit: 'minute' })
-        : formatMinutes(Math.ceil(time / 60000), hass.locale?.language) : '';
+        : formatMinutes(remainingMinutes, hass.locale?.language) : '';
     const remainingText = timeLeft ? put(text.left, timeLeft) : '';
     const end = status === 'drying' ? endTime(hass, entities.ends_at, time, entities.remaining) : '';
     const endText = end ? put(text.endsAt, end) : '';
@@ -1450,8 +1642,9 @@
     const estimate = status === 'ready' && selected ? duration(entities.estimate) : undefined;
     const finish = status === 'ready' && selected ? duration(entities.finishIn) : undefined;
     const untilFinish = Math.max(estimate || 0, finish || 0);
+    const estimateMinutes = estimate > 0 ? Math.max(1, Math.round(estimate / 60000)) : undefined;
     const preview = {
-      estimate: estimate > 0 ? formatMinutes(Math.max(1, Math.round(estimate / 60000)), hass.locale?.language) : '',
+      estimate: estimateMinutes ? formatMinutes(estimateMinutes, hass.locale?.language) : '',
       estimatedEnd: untilFinish > 0 ? clockTime(hass, Date.now() + untilFinish) : '',
     };
     const programState = cycle && raw(entities.active_program) ? entities.active_program : entities.program;
@@ -1484,12 +1677,98 @@
       // Dryer rows resolve their entities on each update. Mapping changes need no page rebuild.
       problems, allowed, startHint, remoteBlock, preview, quick, program, programName,
       cycle, wrinkleRun, progress: status === 'done' ? 100 : cycle && op !== 'delayedstart' && currentProgress ? Math.floor(progress) : undefined,
+      headerMinutes: status === 'ready' ? estimateMinutes : remainingMinutes,
       timeLeft, end, remainingText, endText, open: connected && !off && open, reload: status === 'drying' && !open && reload, recommendation,
       tileStatus: config.show_problems !== false && problems.length ? problems[0].name : mainStatus,
       color: cssColor(config.color) || COLOR,
       name: config.name ? nameFor(hass, operation, config) : hass.devices?.[hass.entities?.[config.entity]?.device_id]?.name_by_user
         || hass.devices?.[hass.entities?.[config.entity]?.device_id]?.name || text.dryer,
     };
+  }
+  // Match integration values before applying translated labels or user-defined names.
+  // Never infer a load limit from a program name on a different model.
+  const WRB247C40_LOADS = {
+    cotton: 9, cottoneco: 9, synthetic: 3.5, mix: 3, bedlinens: 3.5, delicates: 2,
+    hygiene: 4, sportswear: 1.5, shirtblouses: 1.5, towels: 6, silentdry: 9, wool: 1, timewarm: 3,
+  };
+
+  function guideKey(key, value) {
+    if (key === 'target') {
+      const id = value.toLowerCase().replaceAll(' ', '');
+      return ['irondry', 'cupboarddry', 'cupboarddryplus'].includes(id) ? id : undefined;
+    }
+    const id = value.toLowerCase().replace(/^laundrycare[._]dryer[._]program[._]/, '');
+    const family = [...new Set(id.split(/[._]/))].join('_');
+    if (family === 'cottoneco_ecocottoneu23') return 'cottoneco';
+    if (family === 'outdoor_sportswear') return 'sportswear';
+    if (family === 'maintenancecare1_quickcare') return 'quickcare';
+    if (family === 'maintenancecare2_depthcare') return 'depthcare';
+    if (family === 'bed linens') return 'bedlinens';
+    if (family === 'cottons') return 'cotton';
+    return ['irondry', 'cupboarddry', 'cupboarddryplus'].includes(family) ? undefined : family;
+  }
+
+  function guideEntries(d, key, view) {
+    const device = d.hass.devices?.[d.hass.entities?.[d.config.entity]?.device_id];
+    const loads = key === 'program' && device?.manufacturer === 'Bosch' && device.model_id === 'WRB247C40';
+    return view.options.flatMap(value => {
+      const id = guideKey(key, value);
+      const description = d.text['guide_' + id];
+      if (!description) return [];
+      const kg = loads && WRB247C40_LOADS[id];
+      return [{
+        label: choiceLabel(d.hass, view.st, key, value, d.config), description,
+        selected: value === view.value,
+        load: kg ? formatNumber(kg, d.hass.locale.language, { style: 'unit', unit: 'kilogram' }) : '',
+      }];
+    }).sort((a, b) => Number(b.selected) - Number(a.selected));
+  }
+
+  // The disclosure is a sibling of the selector and the row's details action.
+  // The list is informational only, even when the program can be changed remotely.
+  function guidedSetting(dialog, key) {
+    const line = new DryerSetting(dialog, key).row;
+    const button = el('ha-icon-button', 'guide-toggle');
+    const icon = el('ha-icon');
+    const root = el('section', 'dryer-guide', { id: key + '-guide', hidden: true });
+    button.append(icon);
+    button.setAttribute('aria-controls', root.id);
+    line.root.querySelector('.content').after(button);
+    let entries = [];
+    let text;
+    const render = () => {
+      const open = !root.hidden;
+      icon.icon = open ? 'mdi:chevron-up' : 'mdi:information-outline';
+      button.setAttribute('aria-expanded', String(open));
+      if (!open) return;
+      const title = join(button.label, entries.some(entry => entry.load) && text.maxLoad);
+      root.replaceChildren(el('div', 'guide-title', { textContent: title }));
+      for (const entry of entries) {
+        const item = el('div');
+        const name = el('div', 'guide-name');
+        name.append(el('span', '', { textContent: entry.label }));
+        if (entry.selected) name.append(el('span', 'guide-selected', { textContent: text.selectedChoice }));
+        if (entry.load) name.append(el('span', 'guide-load', { textContent: entry.load }));
+        item.append(name, el('div', '', { textContent: entry.description }));
+        root.append(item);
+      }
+    };
+    button.onclick = () => {
+      if (!entries.length) return;
+      root.hidden = !root.hidden;
+      render();
+    };
+    return [line, { root, update(d) {
+      const current = dialog._programPending?.previous ?? d;
+      text = current.text;
+      const view = setting(current, key);
+      entries = line.root.hidden || !view.st ? [] : guideEntries(current, key, view);
+      button.hidden = !entries.length;
+      button.label = key === 'program' ? text.programGuide : text.targetGuide;
+      root.setAttribute('aria-label', button.label);
+      if (button.hidden) root.hidden = true;
+      render();
+    } }];
   }
   const STYLE = `${BASE_STYLE}
     .dryer-quick { width: 68px !important; --color: var(--secondary-text-color); }
@@ -1499,7 +1778,22 @@
     .dryer-main .name, .dryer-options .name, .dryer-device .name { white-space: normal; overflow-wrap: anywhere; }
     .dryer-finish { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
     .dryer-finish ha-control-select-menu { --control-select-menu-padding: 4px; }
-    ${headingStyle('dryer')}
+    ${powerHeadingStyle('dryer')}
+    ${HEADER_DURATION_STYLE}
+    .guide-toggle { position: relative; flex: none; margin-inline: -8px -6px; color: var(--color);
+      --mdc-icon-button-size: 36px; --mdc-icon-size: 20px; }
+    .dryer-main .row:has(.guide-toggle:not([hidden])) > .control { width: 45%; }
+    .dryer-guide { display: grid; gap: 12px; padding: 2px 0 7px; padding-inline-start: 46px;
+      color: var(--secondary-text-color); font-size: 13px; line-height: 18px; overflow-wrap: anywhere; }
+    .guide-name { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 8px; margin-bottom: 2px;
+      color: var(--primary-text-color); font-size: 14px; font-weight: 500; line-height: 21px; }
+    .guide-selected { color: var(--color); font-size: 12px; font-weight: 400; }
+    .guide-load { margin-inline-start: auto; color: var(--color); white-space: nowrap; }
+    @media (max-width: 365px) {
+      .dryer-guide { padding-inline-start: 0; }
+      .dryer-main .row:has(.guide-toggle:not([hidden])) { flex-wrap: wrap; row-gap: 4px; }
+      .dryer-main .row:has(.guide-toggle:not([hidden])) > .control { width: 100%; }
+    }
     .dryer-cycle { --expansion-panel-summary-padding: 0; --expansion-panel-content-padding: 0; }
     .dryer-cycle ha-tile-icon { --tile-color: var(--color); }
     .dryer-cycle ha-tile-info { margin-inline-start: 10px; min-width: 0; }
@@ -1507,11 +1801,6 @@
     .dryer-cycle-body { display: grid; gap: 12px; padding-top: 12px; }
     .dryer-data { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 18px; }
     .dryer-data .state { white-space: normal; overflow-wrap: anywhere; }
-    .dryer-heading { --reading-width: 64%; }
-    @media (max-width: 365px) {
-      .dryer-estimate > div { gap: 5px; }
-      .dryer-estimate strong { max-width: 70%; font-size: 16px; }
-    }
     .dryer-heading.problem h2 { color: var(--status-color); }
     .dryer-heading .indicators { margin-inline-start: auto; display: flex; flex: none; gap: 4px; }
     .dryer-actions { display: flex; gap: 10px; }
@@ -1630,7 +1919,7 @@
       this.root = el('div', 'control');
       this.placeholder = el('div', 'dryer-value');
       this.row = dialog._row({ control: this, onInfo: { tap: () => dialog.details(key) } }, (d) => ({
-        name: d.text[key], icon: ROW_ICONS[key], entity: d.entities[key], hidden: !d.mapping[key] || (key === 'finishIn' && d.status !== 'ready'), control: { d },
+        name: d.text[key], icon: ROW_ICONS[key], entity: d.entities[key], hidden: !d.mapping[key] || (key === 'power' && domainOf(d.mapping[key]) === 'switch') || (key === 'finishIn' && d.status !== 'ready'), control: { d },
       }));
     }
 
@@ -1841,6 +2130,16 @@
       if (d.error || this.pendingProgram(key)) return;
       const view = setting(d, key);
       if (!view.writable || controlKey(d, key, view) !== signature) return;
+      if (key === 'power') {
+        if (!isKnown(d.operation)) return;
+        if (d.cycle && !confirmed && (value === false || ['off', 'standby', 'mains_off', 'mainsoff'].includes(value))) {
+          const cycle = d.operation.last_changed;
+          this.confirm(d.text.power, d.text.powerOffCycle, () => {
+            if (this.readCurrent().operation?.last_changed === cycle) this.change(key, value, signature, true);
+          });
+          return;
+        }
+      }
       const data = { entity_id: view.st.entity_id };
       if (view.domain === 'switch' && typeof value === 'boolean' && value !== (view.value === 'on')) {
         this.send('switch', value ? 'turn_on' : 'turn_off', data);
@@ -1920,7 +2219,7 @@
         preview.append(part);
         return { key, part, label, value };
       });
-      labels.append(title, subtitle, preview);
+      labels.append(title, subtitle);
       const indicators = el('div', 'indicators');
       const indicator = (symbol) => {
         const node = el('ha-icon', '', { icon: symbol });
@@ -1935,9 +2234,18 @@
       shirt.style.position = 'relative';
       shirt.append(reload, add);
       indicators.append(door, shirt);
-      root.append(icon, labels, indicators);
+      const summary = el('div');
+      summary.append(icon, labels, indicators);
+      const power = powerHeading(root, summary, preview, () => {
+        const d = this.readCurrent();
+        if (d.error) return;
+        const view = setting(d, 'power');
+        if (view.domain === 'switch') this.change('power', d.off, controlKey(d, 'power', view));
+      });
       return { root, update: (d) => {
         const { text, status } = d;
+        const view = setting(d, 'power');
+        power(text.power, view.writable && isKnown(d.operation), view.domain === 'switch');
         const problem = d.problems[0];
         const program = this._programPending?.previous ?? d;
         root.style.setProperty('--status-color', problem ? problemColor(problem) : d.off || !d.connected ? OFF : d.color);
@@ -1954,9 +2262,12 @@
         for (const { key, part, label, value } of estimates) {
           const shown = !problem && readings[key];
           part.hidden = !shown;
-          const caption = key === 'estimatedEnd' ? text.estimatedEnd : running ? text.remaining : text.durationLabel;
+          const caption = key === 'estimatedEnd' ? text.shortEnd : running ? text.shortRemaining : text.shortDuration;
           label.textContent = shown ? caption + ' ' : '';
-          value.textContent = shown || '';
+          if (shown && key === 'estimate') {
+            const minutes = (running ? d : program).headerMinutes;
+            value.replaceChildren(headerDuration(minutes, shown, d.hass.locale.language));
+          } else value.textContent = shown || '';
         }
         preview.hidden = estimates.every(({ part }) => part.hidden);
         clearTimeout(this._clock);
@@ -2091,7 +2402,7 @@
         this.heading(), this.actions(), this.startNotice(), ...this._problemRows(ALERTS.length - 1).map((entry) => ({
           root: entry.root, update: (next) => entry.update({ ...next, problems: next.problems.slice(1).map((p) => ({ ...p, st: p.st || next.operation })) }),
         })),
-        divider(), ...this.settingRows(['program', 'target']), this.programNotice(['target']), this.cycleSettings(), divider(),
+        divider(), ...guidedSetting(this, 'program'), ...guidedSetting(this, 'target'), this.programNotice(['target']), this.cycleSettings(), divider(),
         this._link(d.text.settings, this._optionsPage.bind(this), (info) => {
           const wrinkle = setting(this._programPending?.previous ?? info, 'wrinkle').label;
           return { name: info.text.settings, icon: 'mdi:cog', hidden: !OPTIONS.some((key) => info.mapping[key]),
@@ -2253,9 +2564,10 @@
     _sections() {
       this._selectorKey = this._programKey = undefined;
       const text = this._text;
-      this._labels = fieldTexts(text, { wrinkle_durations: text.durations, wrinkle_settings: text.wrinkle, confirm_program_change: text.confirmProgramChange, dryer_entities: text.entities,
+      this._labels = fieldTexts(text, { drying_targets: text.targets, target_settings: text.target,
+        wrinkle_durations: text.durations, wrinkle_settings: text.wrinkle, confirm_program_change: text.confirmProgramChange, dryer_entities: text.entities,
         ...Object.fromEntries(Object.keys(ENTITY_KEYS).map((key) => [key, key === 'estimate' ? put(text.estimate, '').trim() : text[key] || text[ENTITY_LABELS[key]]])) },
-        { wrinkle_durations: text.durationHint, confirm_program_change: text.programMayStart, dryer_entities: text.entitiesHint });
+        { drying_targets: text.targetHint, wrinkle_durations: text.durationHint, confirm_program_change: text.programMayStart, dryer_entities: text.entitiesHint });
       this._entityField = { name: 'entity', selector: { entity: { include_entities: dryerEntities(this._hass) } }, required: true };
       this._overrideFields = Object.keys(ENTITY_KEYS).map((name) => ({ name, selector: { entity: { filter: { domain: domainsFor(name) } } } }));
       this._overrides = section('dryer_entities', 'mdi:tumble-dryer', this._overrideFields);
@@ -2325,7 +2637,9 @@
       this._fillPrograms(this._hass.states[mapping.program]);
       const timer = this._hass.states[mapping.wrinkle];
       const choices = wrinkleChoices(timer).filter((value) => value !== 'off');
-      const key = JSON.stringify([ids, chosen, siblings, choices]);
+      const target = this._hass.states[mapping.target];
+      const targets = Array.isArray(target?.attributes.options) ? target.attributes.options : [];
+      const key = JSON.stringify([ids, chosen, siblings, choices, mapping.target, targets]);
       if (key !== this._selectorKey) {
         this._selectorKey = key;
         this._wrinkle = choices.length ? section('wrinkle_settings', 'mdi:iron-outline', [
@@ -2336,7 +2650,11 @@
         this._overrides = { ...this._overrides, schema: this._overrideFields.map((field) => ['ends_at', 'last_load'].includes(field.name) ? field
           : { ...field, selector: { entity: { ...field.selector.entity, include_entities: siblings.filter((id) => domainsFor(field.name).includes(id.split('.')[0])) } } }) };
         this._forms[0].schema = [this._entityField, contentSection(this._text)];
-        this._forms[1].schema = this._wrinkle ? [this._wrinkle, this._overrides] : [this._overrides];
+        const drying = targets.length ? section('target_settings', 'mdi:hanger', [
+          { name: 'drying_targets', selector: { select: { multiple: true, mode: 'dropdown',
+            options: targets.map(value => ({ value, label: choiceLabel(this._hass, target, 'target', value) })) } } },
+        ]) : undefined;
+        this._forms[1].schema = [drying, this._wrinkle, this._overrides].filter(Boolean);
       }
       this._forms[0].data = this._shown(this._config);
     }

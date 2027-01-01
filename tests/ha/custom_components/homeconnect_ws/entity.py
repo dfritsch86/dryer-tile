@@ -63,7 +63,7 @@ DATA = {
 
 class PreviewEntity(Entity):
     _attr_should_poll = False
-    _attr_device_info = DeviceInfo(identifiers={("homeconnect_ws", "preview-dryer")}, name="Dryer", model="Dryer")
+    _attr_device_info = DeviceInfo(identifiers={("homeconnect_ws", "preview-dryer")}, name="Dryer", model="Dryer", manufacturer="Bosch", model_id="WRB247C40")
 
     def __init__(self, domain, key, value, attributes):
         self.entity_id = f"{domain}.example_dryer_{key}"

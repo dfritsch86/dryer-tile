@@ -57,15 +57,21 @@ Under **Content → Deep link**, enter a unique name such as `dryer` (YAML optio
 
 ## The pop-up
 
+In the visual editor, open **Drying target** and choose **Allowed targets** to limit the menu and guide to settings your dryer supports. Clear the selection to show all targets the integration offers. The card still displays the current target if it is hidden. In YAML, use the exact values from your select entity, for example `drying_targets: [irondry, cupboarddry, cupboarddryplus]`.
+
+Tap the information icon beside **Program** or **Drying target** to compare choices without changing the dryer. The guide puts the selected option first when it has a description. It follows your program names and hidden choices. Options without verified guidance remain in the selector. The information is included in the card and works offline.
+
+The summaries draw on [Bosch’s program guide](https://www.bosch-home.com/de/bosch-erleben/magazin/haushaltstipps/trocknerprogramme) and the [WRB247C40 manual](https://media3.bsh-group.com/Documents/9002024473_B.pdf#page=19). Maximum dry loads appear only for that model where documented. Check the care label and the instructions for your appliance.
+
 Tap **Cycle settings** below the drying target to adjust Gentle, Half load, Speed Perfect and Finish in. The collapsed row summarizes active settings.
 
 <img src="https://raw.githubusercontent.com/dfritsch86/dryer-tile/main/images/cycle.png" width="350" alt="Expanded cycle settings">
 
 The main page shows the current cycle and the controls reported by your dryer. Read-only settings retain their values. Unavailable switches stay in place and turn gray. A blue message lists options unavailable with the selected program. Other controls without a current value show a dash. The dryer decides which settings and choices are available at any given time. When you change the program, the card briefly blocks changes to related controls so it can update them together as the dryer reports their availability.
 
-Start and Stop ask for confirmation. Program changes take effect without a prompt by default. Some dryers start immediately when you select a program. For those models, turn on **Ask before changing the program** under **Interactions** in the visual editor or set `confirm_program_change: true` in YAML.
+When the dryer has a power switch, use the power button in the header. Start, Stop and switching off during a cycle ask for confirmation. Program changes take effect without a prompt by default. Some dryers start immediately when you select a program. For those models, turn on **Ask before changing the program** under **Interactions** in the visual editor or set `confirm_program_change: true` in YAML.
 
-While the dryer is ready, **Estimated duration** follows the selected program’s estimated total time. **Estimated finish** assumes you start now and accounts for a longer **Finish in** time. The previous estimates stay visible while the dryer reports a new program’s settings, for up to four seconds. The remaining time during a cycle comes from a separate sensor.
+While the dryer is ready, **Duration** follows the selected program’s estimated total time. **Ends** assumes you start now and accounts for a longer **Finish in** time. The previous estimates stay visible while the dryer reports a new program’s settings, for up to four seconds. The remaining time during a cycle comes from a separate sensor.
 
 Enable the optional **Finish in** number in Home Assistant to schedule a finish. Choose hours first, then minutes. Choosing a different hour selects its first valid minute. Nine hours means the cycle should finish nine hours after you press Start. To clear a delay, return to the program duration or zero where the dryer supports it. The card sends the selected value to the dryer and runs no background timer.
 
