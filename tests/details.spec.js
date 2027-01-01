@@ -1,4 +1,15 @@
-const { test, expect } = require('./test.js');
+const { checkIconLabels, checkKeyboardReturn, test, expect } = require('./test.js');
+
+test('Dryer icon labels follow the configured tap', async ({ card }) => {
+  await card.open('home');
+  await checkIconLabels(card.tile());
+});
+
+test('Dryer keyboard returns from a nested page', async ({ card }) => {
+  await card.open('home');
+  await card.popUp();
+  await checkKeyboardReturn(card.page, card.row('Device'), card.back);
+});
 
 test('Dryer rows open their own entities', async ({ card }) => {
   await card.open('home');
@@ -33,7 +44,7 @@ test('Dryer rows open their own entities', async ({ card }) => {
     ['Speed Perfect', 'switch', 'laundry_speed_perfect'],
     ['Power', 'switch', 'power_state'],
   ]);
-  await card.enter('Options');
+  await card.enter('Settings');
   await check([
     ['Wrinkle guard', 'select', 'laundry_wrinkle_guard'],
     ['Child lock', 'switch', 'child_lock'],
@@ -90,7 +101,7 @@ test('Dryer settings, availability and finish time follow their source entities'
   expect(result.end).toContain(result.expected);
   expect(result.paused).toBe('');
   expect(result.disconnected).toBe('disconnected');
-  await card.enter('Options');
+  await card.enter('Settings');
   const options = card.dialog.locator('.dryer-options');
   await expect(options.locator('.dryer-disabled')).toHaveCount(6);
   await expect(options.locator('ha-control-switch')).toHaveCount(1);
@@ -124,8 +135,8 @@ test('Dryer remote permissions, optional IP, warnings and wrinkle controls', asy
   await simulate({ remote: 'on' });
   await expect(main).toContainText('Enable remote start');
   await expect(main.locator('.dryer-actions')).toBeHidden();
-  await expect(main).toContainText('Estimated duration 2 hr 15 min');
-  await expect(main).toContainText('Estimated finish');
+  await expect(main).toContainText('Est. duration 2 hr 15 min');
+  await expect(main).toContainText('Est. end time');
   await card.dialog.evaluate(dialog => {
     const id = dialog._d.operation.entity_id;
     dialog._hass.states[id] = { ...dialog._hass.states[id], state: 'run' };
@@ -133,7 +144,7 @@ test('Dryer remote permissions, optional IP, warnings and wrinkle controls', asy
   });
   await expect(main.locator('.dryer-actions ha-control-button:visible')).toHaveCount(2);
   for (const label of ['Pause', 'Stop']) await expect(main.getByText(label, { exact: true })).toBeVisible();
-  await expect(main).not.toContainText('Estimated duration');
+  await expect(main).not.toContainText('Est. duration');
   await card.dialog.evaluate(dialog => {
     const id = dialog._d.operation.entity_id;
     dialog._hass.states[id] = { ...dialog._hass.states[id], state: 'ready' };
@@ -171,12 +182,11 @@ test('Dryer remote permissions, optional IP, warnings and wrinkle controls', asy
   });
   expect(await height()).toBe(withoutIP);
   await card.leave();
-  await card.enter('Options');
+  await card.enter('Settings');
   const calls = await card.dialog.evaluate(dialog => {
     const timer = () => dialog.shadowRoot.querySelector('.dryer-options ha-control-select-menu');
     const all = timer().options.map(o => o.value);
-    const tile = dialog.params.tile;
-    tile._config = { ...tile._config, wrinkle_durations: ['min60', 'min120'] };
+    dialog.params.config = { ...dialog.params.config, wrinkle_durations: ['min60', 'min120'] };
     dialog.refresh();
     const filtered = timer().options.map(o => o.value);
     for (const value of ['min90', 'min60', 'off']) {
@@ -274,10 +284,9 @@ test('Dryer program menu keeps the integration IDs and rejects hidden choices', 
     for (const stop of dialog._stops) stop();
     const calls = [];
     dialog._hass = { ...dialog._hass, callService: async (...args) => { calls.push(args); } };
-    const tile = dialog.params.tile;
     const programs = { Cottons: { name: 'Cotton' }, 'Bed linens': { enabled: false },
       laundrycare_dryer_program_cottoneco_cottoneco_cottoneco: { name: 'Eco cotton', favorite: true } };
-    tile._config = { ...tile._config, programs };
+    dialog.params.config = { ...dialog.params.config, programs };
     dialog.refresh();
     const menu = dialog.shadowRoot.querySelector('.dryer-main ha-control-select-menu');
     const labels = menu.options.map(o => o.label);
@@ -331,5 +340,24 @@ test('Dryer estimates stay together through a program change', async ({ card }) 
     dialog.refresh();
   });
   await expect(estimates).toContainText('1 hr 30 min');
-  await expect(estimates).toContainText('Estimated finish');
+  await expect(estimates).toContainText('Est. end time');
+});
+
+require('./test.js').nativeBehavior(test, async (card, popup = true) => {
+  await card.open('home');
+  if (popup) await card.popUp();
+  return [card.tile(), card.dialog];
+});
+
+test('Native behavior after renaming the dryer in the device registry', async ({ card }) => {
+  await card.open('home');
+  await card.popUp();
+  await card.tile().evaluate((tile) => {
+    const app = document.querySelector('home-assistant');
+    const { entities, devices } = app.hass;
+    const id = entities[tile._config.entity].device_id;
+    app._updateHass({ devices: { ...devices, [id]: { ...devices[id], name_by_user: 'Laundry' } } });
+  });
+  await expect(card.tile().locator('.name').first()).toHaveText('Laundry');
+  await expect(card.dialog.locator('ha-adaptive-dialog').first()).toHaveJSProperty('headerTitle', 'Laundry');
 });

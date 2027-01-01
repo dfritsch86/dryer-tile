@@ -8,6 +8,12 @@ const home = ha({
   card: 'dryer-tile',
   integration: 'homeconnect_ws',
   first: entity,
-  dashboards: { 'demo-home': dashboard, 'test-rooms': dashboard },
+  dashboards: { 'demo-home': dashboard, 'test-rooms': { ...dashboard, views: [...dashboard.views,
+    { title: 'Laundry', path: 'laundry', type: 'sections',
+      sections: [{ type: 'grid', cards: [{ ...card, deep_link: 'laundry-details' }] }] },
+    { title: 'Links', path: 'links', type: 'sections', sections: [{ type: 'grid', cards: [
+      { type: 'button', name: 'Show dryer', tap_action: { action: 'navigate', navigation_path: '/test-rooms/laundry#laundry-details' } },
+    ] }] },
+  ] } },
 });
 module.exports = { ...home, loaded: ({ data }) => !!data?.operation };

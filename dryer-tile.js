@@ -6,7 +6,7 @@
 (() => {
   'use strict';
 
-  const VERSION = '0.1.0';
+  const VERSION = '0.2.0';
 
   // ================================================================ helpers
 
@@ -38,6 +38,22 @@
     }
   }
 
+  // Home Assistant lets people choose number punctuation independently of the language.
+  function decimal(value, locale, options) {
+    const { number_format: style, language } = locale;
+    const languages = { comma_decimal: 'en-US', decimal_comma: 'de', space_comma: 'fr', quote_decimal: 'de-CH', none: 'en-US' };
+    return formatNumber(value, style === 'system' ? undefined : languages[style] || language,
+      style === 'none' ? { ...options, useGrouping: false } : options);
+  }
+
+  function clockTime(hass, date, options = {}) {
+    const { language, time_format: style, time_zone: zone } = hass.locale;
+    const twelve = style === '12' || (style !== '24' &&
+      new Intl.DateTimeFormat(style === 'system' ? undefined : language, { hour: 'numeric' }).resolvedOptions().hour12);
+    return new Intl.DateTimeFormat(language, { hour: 'numeric', minute: '2-digit', hourCycle: twelve ? 'h12' : 'h23',
+      timeZone: zone === 'server' ? hass.config.time_zone : undefined, ...options }).format(date);
+  }
+
   // A color of Home Assistant's color picker: one of the theme, or any CSS color.
   function cssColor(value) {
     if (!value || value === 'state') return undefined;
@@ -53,8 +69,10 @@
   }
 
   // Only the states of this device matter, of all that change in a home.
-  const isSame = (old, hass, d) => !!old && !!d && !!d.ids && old.entities === hass.entities && old.localize === hass.localize && old.locale === hass.locale
-    && old.formatEntityState === hass.formatEntityState && !d.ids.some((id) => old.states[id] !== hass.states[id]);
+  const isSame = (old, hass, d) => !!old && !!d?.ids
+    && old.devices === hass.devices && old.config === hass.config && old.entities === hass.entities
+    && old.localize === hass.localize && old.locale === hass.locale
+    && old.formatEntityName === hass.formatEntityName && old.formatEntityState === hass.formatEntityState && !d.ids.some((id) => old.states[id] !== hass.states[id]);
 
   // The chosen name: a text, or what Home Assistant's name setting made of it.
   const nameFor = (hass, st, { name }) => (typeof name === 'string' ? name : name ? hass.formatEntityName(st, name) : st.attributes.friendly_name || st.entity_id);
@@ -62,22 +80,28 @@
 
   // Only those Home Assistant has no translation for. A card adds its own in TEXT, which wins if a word is in both.
   const WORDS = {
-    en: { mode: 'Mode', settings: 'Settings', off: 'Off', left: '{n} left', device: 'Device', firmware: 'Firmware', upToDate: 'Up to date', update: 'Update available',
+    en: { deepLink: 'Deep link', deepLinkHint: 'Enter the part after # in the view URL. Leave empty to disable.',
+      mode: 'Mode', settings: 'Settings', off: 'Off', left: '{n} left', device: 'Device', firmware: 'Firmware', upToDate: 'Up to date', update: 'Update available',
       showProblems: 'Show errors and warnings', problemsHint: 'Badge on the icon, and the message instead of the state. The pop-up always shows them.',
       stateContent: 'State content', hideState: 'Hide state', cChanged: 'Last changed', tap: 'Default: opens the pop-up' },
-    de: { mode: 'Modus', settings: 'Einstellungen', off: 'Aus', left: 'noch {n}', device: 'Gerät', firmware: 'Firmware', upToDate: 'Aktuell', update: 'Update verfügbar',
+    de: { deepLink: 'Direktlink', deepLinkHint: 'Gib den Teil nach # in der URL der Ansicht ein. Zum Deaktivieren leer lassen.',
+      mode: 'Modus', settings: 'Einstellungen', off: 'Aus', left: 'noch {n}', device: 'Gerät', firmware: 'Firmware', upToDate: 'Aktuell', update: 'Update verfügbar',
       showProblems: 'Fehler und Warnungen anzeigen', problemsHint: 'Badge am Symbol und die Meldung anstelle des Status. Das Pop-up zeigt sie immer.',
       stateContent: 'Statusinhalt', hideState: 'Status ausblenden', cChanged: 'Zuletzt geändert', tap: 'Standard: öffnet das Pop-up' },
-    es: { mode: 'Modo', settings: 'Ajustes', off: 'Apagado', left: 'queda {n}', device: 'Dispositivo', firmware: 'Firmware', upToDate: 'Actualizado', update: 'Actualización disponible',
+    es: { deepLink: 'Enlace directo', deepLinkHint: 'Introduce la parte que sigue a # en la URL de la vista. Déjalo vacío para desactivar.',
+      mode: 'Modo', settings: 'Ajustes', off: 'Apagado', left: 'queda {n}', device: 'Dispositivo', firmware: 'Firmware', upToDate: 'Actualizado', update: 'Actualización disponible',
       showProblems: 'Mostrar errores y avisos', problemsHint: 'Insignia en el icono y el mensaje en lugar del estado. La ventana emergente los muestra siempre.',
       stateContent: 'Contenido del estado', hideState: 'Ocultar estado', cChanged: 'Último cambio', tap: 'Por defecto: abre la ventana' },
-    fr: { mode: 'Mode', settings: 'Paramètres', off: 'Éteint', left: 'reste {n}', device: 'Appareil', firmware: 'Micrologiciel', upToDate: 'À jour', update: 'Mise à jour disponible',
+    fr: { deepLink: 'Lien direct', deepLinkHint: 'Saisissez la partie après # dans l’URL de la vue. Laissez vide pour désactiver.',
+      mode: 'Mode', settings: 'Paramètres', off: 'Éteint', left: 'reste {n}', device: 'Appareil', firmware: 'Micrologiciel', upToDate: 'À jour', update: 'Mise à jour disponible',
       showProblems: 'Afficher les erreurs et avertissements', problemsHint: 'Badge sur l\'icône et message à la place de l\'état. La fenêtre contextuelle les affiche toujours.',
       stateContent: 'Contenu de l\'état', hideState: 'Masquer l\'état', cChanged: 'Dernière modification', tap: 'Par défaut : ouvre la fenêtre' },
-    it: { mode: 'Modalità', settings: 'Impostazioni', off: 'Spento', left: 'resta {n}', device: 'Dispositivo', firmware: 'Firmware', upToDate: 'Aggiornato', update: 'Aggiornamento disponibile',
+    it: { deepLink: 'Link diretto', deepLinkHint: 'Inserisci la parte dopo # nell’URL della vista. Lascia vuoto per disattivare.',
+      mode: 'Modalità', settings: 'Impostazioni', off: 'Spento', left: 'resta {n}', device: 'Dispositivo', firmware: 'Firmware', upToDate: 'Aggiornato', update: 'Aggiornamento disponibile',
       showProblems: 'Mostra errori e avvisi', problemsHint: 'Badge sull\'icona e messaggio al posto dello stato. La finestra popup li mostra sempre.',
       stateContent: 'Contenuto dello stato', hideState: 'Nascondi stato', cChanged: 'Ultima modifica', tap: 'Predefinito: apre la finestra' },
-    nl: { mode: 'Modus', settings: 'Instellingen', off: 'Uit', left: 'nog {n}', device: 'Apparaat', firmware: 'Firmware', upToDate: 'Bijgewerkt', update: 'Update beschikbaar',
+    nl: { deepLink: 'Directe link', deepLinkHint: 'Vul het deel na # in de URL van de weergave in. Laat leeg om uit te schakelen.',
+      mode: 'Modus', settings: 'Instellingen', off: 'Uit', left: 'nog {n}', device: 'Apparaat', firmware: 'Firmware', upToDate: 'Bijgewerkt', update: 'Update beschikbaar',
       showProblems: 'Fouten en waarschuwingen tonen', problemsHint: 'Badge op het pictogram en de melding in plaats van de status. De pop-up toont ze altijd.',
       stateContent: 'Inhoud van de status', hideState: 'Status verbergen', cChanged: 'Laatst gewijzigd', tap: 'Standaard: opent de pop-up' },
   };
@@ -145,8 +169,16 @@
   // A card adds what only it has.
   const BASE_STYLE = `
     ha-card { height: 100%; box-sizing: border-box; display: flex; flex-direction: column; }
-    /* A row has the structure of Home Assistant's own tile: a background that reacts to presses, and on it the
-       icon, the name and the controls. */
+    ha-card:not(.plain) { transition: box-shadow .18s ease-in-out, border-color .18s ease-in-out; }
+    ha-card:has(ha-tile-container[focused]) { border-color: var(--color);
+      box-shadow: var(--ha-card-box-shadow, 0 0 0 0 transparent), 0 0 0 1px var(--color); }
+    ha-tile-container { --tile-color: var(--color); }
+    ha-tile-icon { --tile-icon-color: var(--tile-color); }
+    ha-tile-badge { position: absolute; top: 3px; inset-inline-end: 3px; }
+    ha-tile-badge span { font-size: 11px; font-weight: 700; line-height: 16px; }
+    hui-card-features { --feature-color: var(--tile-color); }
+    [slot=secondary][hidden], .row[hidden] { display: none; }
+    /* Rows in the pop-up. */
     .row { position: relative; display: flex; align-items: center; gap: 10px; min-width: 0; --tile-color: var(--color); }
     .background { position: absolute; inset: -4px -8px; border-radius: var(--ha-card-border-radius, var(--ha-border-radius-lg)); overflow: hidden;
       -webkit-tap-highlight-color: transparent; --ha-ripple-color: var(--color); --ha-ripple-hover-opacity: .04; --ha-ripple-pressed-opacity: .12; }
@@ -156,34 +188,13 @@
     .content { position: relative; flex: 1; min-width: 0; min-height: 42px; box-sizing: border-box; display: flex; align-items: center; gap: 10px;
       pointer-events: none; }
     .symbol { position: relative; display: flex; flex: none; }
-    ha-tile-icon { --tile-icon-color: var(--tile-color); position: relative; padding: 6px; margin: -6px; }
-    ha-tile-info { position: relative; min-width: 0; }
-    [slot=secondary][hidden], .badge[hidden], .badge [hidden], .row[hidden] { display: none; }
-    /* The size and place of the badge on Home Assistant's own tile. */
-    .badge span { font-size: 11px; font-weight: 700; line-height: 16px; }
-    .badge { position: absolute; top: -3px; inset-inline-end: -3px; width: 16px; height: 16px; border-radius: 50%; background: var(--badge-color, ${RED}); color: #fff;
-      display: flex; align-items: center; justify-content: center; --mdc-icon-size: 12px; }
-    /* On the tile, sizes count from the outer edge of the card, whatever the width of the theme's border.
-       A plain card has no frame and looks like a page of the pop-up. */
-    ha-card:not(.plain) { --border: var(--ha-card-border-width, 1px); justify-content: space-between;
-      transition: box-shadow .18s ease-in-out, border-color .18s ease-in-out; }
-    ha-card:not(.plain):has(.background:focus-visible) { border-color: var(--color);
-      box-shadow: var(--ha-card-box-shadow, 0 0 0 0 transparent), 0 0 0 1px var(--color); }
-    ha-card:not(.plain) .row { position: static; flex: 1; gap: 0; margin: calc(-1 * var(--border)); }
-    ha-card:not(.plain) .background { inset: 0; margin: calc(-1 * var(--border)); box-shadow: none; }
-    ha-card:not(.plain) .content { min-height: var(--row-height, 56px); padding: 0 10px; }
-    .features { position: relative; box-sizing: border-box; --feature-color: var(--color); }
-    .row > .features { flex: none; width: calc(50% - var(--column-gap, 0px) / 2 - 12px); padding-inline-end: 12px; --feature-height: 36px; }
-    ha-card > .features { --side: calc(12px - var(--border)); padding: 0 var(--side) var(--side); margin-top: var(--border); }
-    .two-lines.fixed > .row > .features { --feature-height: 42px; }
-    .two-lines > .features { --ha-card-feature-column-gap: calc(var(--column-gap, 0px) + 24px);
-      --ha-card-feature-divider: 1px solid var(--ha-color-border-neutral-quiet);
-      --ha-card-feature-divider-inset: calc(12px + var(--column-gap, 0px) / 2); }
+    ha-tile-icon:not([slot=icon]) { position: relative; padding: 6px; margin: -6px; }
+    ha-tile-info:not([slot=info]) { position: relative; min-width: 0; }
     .error { padding: 16px; color: var(--error-color); }
     /* The pop-up. */
     .page { display: flex; flex-direction: column; gap: 12px; }
-    .page.lines { gap: 6px; }
-    .page.lines h3:not(:first-child) { margin-top: 14px; }
+    .page.columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 18px; }
+    .page.lines .name, .page.lines .state { white-space: normal; overflow-wrap: anywhere; }
     .control { position: relative; flex: none; width: calc(50% - 4px); }
     .value { position: relative; flex: none; max-width: 60%; font-size: 14px; color: var(--secondary-text-color); pointer-events: none; }
     /* The value next to a finger or the mouse, with the look of that of Home Assistant's slider. */
@@ -226,6 +237,28 @@
     ha-adaptive-dialog.details { --dialog-content-padding: 0; }
     ha-more-info-info, ha-more-info-history-and-logbook { flex: 1; min-width: 0; }
     ha-more-info-history-and-logbook { padding: 8px 0 24px; }
+  `;
+  // Status and program on the left. Keep each reading with its label on the right.
+  const headingStyle = (name) => `
+    .${name}-heading { display: flex; gap: 12px; align-items: center; min-height: 56px; padding: 3px 0; }
+    .${name}-heading .status-icon { display: grid; place-items: center; flex: 0 0 40px; height: 40px; border-radius: 50%;
+      color: var(--status-color); background: color-mix(in srgb, var(--status-color) 20%, transparent); }
+    .${name}-labels { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+    .${name}-labels:has(> .${name}-estimate:not([hidden])) {
+      display: grid; grid-template-columns: minmax(0, 1fr) var(--reading-width, 55%);
+      align-items: center; column-gap: 12px;
+    }
+    .${name}-heading h2 { margin: 0; font-size: 20px; font-weight: 600; line-height: 1.25; align-self: end; }
+    .${name}-heading p { margin: 0; color: var(--secondary-text-color); font-size: 13px; line-height: 18px; align-self: start; }
+    .${name}-estimate { grid-column: 2; grid-row: 1 / 3; display: grid; gap: 4px; min-width: 0;
+      color: var(--secondary-text-color); font-size: 13px; }
+    .${name}-estimate > div { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+    .${name}-estimate strong { color: var(--color); font-size: 17px; font-weight: 600; text-align: end;
+      font-variant-numeric: tabular-nums; overflow-wrap: normal; flex-shrink: 0; max-width: 60%; }
+    @media (max-width: 365px) {
+      .${name}-heading { gap: 8px; }
+      .${name}-labels:has(> .${name}-estimate:not([hidden])) { column-gap: 8px; grid-template-columns: minmax(0, 1fr) var(--reading-width, 58%); }
+    }
   `;
   // ================================================================ controls of the pop-up
 
@@ -368,10 +401,34 @@
   // interrupts a finger on a slider. Without an icon it is a line of a page with settings.
   let rows = 0;
   class Row {
-    constructor({ onIcon, onInfo = {}, control, arrow, plain }) {
-      this.root = el('div', 'row');
+    constructor({ onIcon, onInfo = {}, control, arrow, plain, tile }) {
       const id = `info-${rows += 1}`;
       const used = Object.values(onInfo).some(Boolean);
+      const info = el('ha-tile-info', '', { id });
+      info.append(this.name = el('span', 'name', { slot: 'primary' }), this.state = el('span', 'state', { slot: 'secondary' }));
+      if (!plain) {
+        const active = !!onIcon && Object.values(onIcon).some(Boolean);
+        this.icon = el('ha-tile-icon', '', { interactive: active, actionHandlerOptions: pressOptions(onIcon || {}) });
+        if (active) this.icon.style.pointerEvents = 'auto';
+        // With only hold or double tap on the icon, a single tap still belongs to the tile.
+        const actions = tile && active && !onIcon.tap ? { ...onIcon, tap: onInfo.tap } : onIcon;
+        runPresses(this.icon, actions || {});
+        this.icon.append(this.symbol = el('ha-state-icon', '', { slot: 'icon' }));
+      }
+
+      // On the dashboard Home Assistant owns the entire surface, including presses and feature placement.
+      if (tile) {
+        this.root = el('ha-tile-container', '', { interactive: used, actionHandlerOptions: { ...pressOptions(onInfo), disabled: !used } });
+        runPresses(this.root, onInfo);
+        this.icon.slot = 'icon';
+        info.slot = 'info';
+        this.name.id = 'name';
+        this.root.append(this.icon, info);
+        return;
+      }
+
+      // Dialog rows can have a trailing control, a navigation arrow or no icon at all.
+      this.root = el('div', 'row');
       this.background = el('div', 'background');
       this.background.append(el('ha-ripple', '', { disabled: !used }));
       if (used) {
@@ -381,19 +438,10 @@
         runPresses(this.background, onInfo);
       }
       listenForPresses(this.background, { ...pressOptions(onInfo), disabled: !used });
-      const info = el('ha-tile-info', '', { id });
-      info.append(this.name = el('span', 'name', { slot: 'primary' }), this.state = el('span', 'state', { slot: 'secondary' }));
       const content = el('div', 'content');
-      if (!plain) {
-        const active = !!onIcon && Object.values(onIcon).some(Boolean);
-        this.icon = el('ha-tile-icon', '', { interactive: active, actionHandlerOptions: pressOptions(onIcon || {}) });
-        if (active) this.icon.style.pointerEvents = 'auto';
-        runPresses(this.icon, onIcon || {});
-        this.icon.append(this.symbol = el('ha-state-icon', '', { slot: 'icon' }));
-        this.badge = el('div', 'badge', { hidden: true });
-        this.badge.append(this.mark = el('ha-icon', '', { icon: 'mdi:exclamation-thick' }), this.count = el('span'));
+      if (this.icon) {
         const box = el('div', 'symbol');
-        box.append(this.icon, this.badge);
+        box.append(this.icon);
         content.append(box);
       }
       content.append(info);
@@ -433,13 +481,25 @@
         this.symbol.stateObj = v.entity;
         this.symbol.hass = v.hass;
         this.icon.accessibleLabel = v.iconLabel || v.name;
+        // Older tile icons take the button name from their slotted content.
+        if (this.icon.interactive && !('accessibleLabel' in Object.getPrototypeOf(this.icon))) {
+          this.symbol.role = 'img';
+          this.symbol.ariaLabel = this.icon.accessibleLabel;
+        }
         // The number of problems, if there are several, in the color of the worst one.
         const problems = v.problems || [];
-        this.badge.hidden = !problems.length;
-        if (problems.length) this.badge.style.setProperty('--badge-color', problemColor(problems[0]));
-        this.mark.hidden = problems.length > 1;
-        this.count.textContent = problems.length > 1 ? problems.length : '';
-        this.mark.icon = (problems.length === 1 && problems[0].icon) || 'mdi:exclamation-thick';
+        if (problems.length) {
+          if (!this.badge) {
+            this.badge = el('ha-tile-badge');
+            this.icon.append(this.badge);
+          }
+          this.badge.style.setProperty('--tile-badge-background-color', problemColor(problems[0]));
+          if (problems.length > 1) this.badge.replaceChildren(el('span', '', { textContent: problems.length }));
+          else this.badge.replaceChildren(el('ha-icon', '', { icon: problems[0].icon || 'mdi:exclamation-thick' }));
+        } else if (this.badge) {
+          this.badge.remove();
+          this.badge = undefined;
+        }
       }
       if (this.control) this.control.update({ name: v.name, hass: v.hass, ...v.control });
       if (v.value !== undefined) {
@@ -453,7 +513,17 @@
   // What changes while a pop-up is open: the contexts it subscribes to, and what of Home Assistant's data each one is.
   // https://developers.home-assistant.io/docs/frontend/data#available-contexts
   const LIVE = { states: (states) => ({ states }), entities: (entities) => ({ entities }), devices: (devices) => ({ devices }),
-    hassFormatters: (all) => all, hassInternationalization: (all) => all };
+    hassConfig: (all) => all, hassFormatters: (all) => all, hassInternationalization: (all) => all };
+
+  // The native details combine history and logbook. Numeric sensors have no logbook entries.
+  const hasHistory = (hass) => hass.config.components.includes('history');
+  function showHistory(hass, id) {
+    const st = hass.states[id];
+    if (!st) return false;
+    const { unit_of_measurement, state_class } = st.attributes;
+    return hasHistory(hass) || (hass.config.components.includes('logbook') &&
+      !(id.startsWith('sensor.') && (unit_of_measurement || state_class)));
+  }
 
   // Opened through Home Assistant's dialog manager. Its pages are views inside the same dialog, with an arrow back.
   // It takes from the tile only how to read the device: read(hass). It gets the news itself, because the dashboard can
@@ -469,7 +539,7 @@
     connectedCallback() {
       if (!this.params) return;
       if (!this._dialog) this._build();
-      this._subscribe();
+      if (!this._d.error) this._subscribe();
     }
 
     _build() {
@@ -483,7 +553,11 @@
       });
       this.attachShadow({ mode: 'open' }).append(el('style', '', { textContent: STYLE + DIALOG_STYLE }), this._dialog);
       this._hass = tile.hass;
-      this._d = tile.read(this._hass);
+      this._d = tile.read(this._hass, this.params.config);
+      if (this._d.error) {
+        queueMicrotask(() => { this._closed(); this.remove(); });
+        return;
+      }
       this._start();
       this._dialog.open = true;
     }
@@ -506,8 +580,9 @@
     }
 
     refresh() {
-      const d = this.params.tile.read(this._hass);
-      if (!d.error) this._update(d);
+      const d = this.params.tile.read(this._hass, this.params.config);
+      if (d.error) this.closeDialog();
+      else this._update(d);
     }
 
     _start() {
@@ -534,13 +609,13 @@
     }
 
     _line(id, control, read) {
-      return this._row({ plain: true, control, onInfo: { tap: () => this._openDetails(id) } }, read);
+      return this._row({ control, onInfo: { tap: () => this._openDetails(id) } }, (d) => ({ entity: d.hass.states[id], ...read(d) }));
     }
 
     // "more" is what else the line shows, such as a color.
     _switchLine(id, iconOn, iconOff, name, more) {
       return this._line(id, new Switch((on) => this._call(id.split('.')[0], on ? 'turn_on' : 'turn_off', { entity_id: id }), iconOn, iconOff),
-        ({ hass: { states } }) => ({ name, ...more, control: { value: isOn(states[id]), gone: isGone(states[id]) } }));
+        ({ hass: { states } }) => ({ name, icon: isOn(states[id]) ? iconOn : iconOff, ...more, control: { value: isOn(states[id]), gone: isGone(states[id]) } }));
     }
 
     // One row for each problem that can come up while the pop-up is open.
@@ -554,20 +629,35 @@
     _push(view) {
       const below = this._views[this._views.length - 1];
       if (below) {
+        // A keyboard user should be able to go back without tabbing through the whole dialog.
+        let focused = this.shadowRoot.activeElement;
+        while (focused?.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement;
+        below.returnFocus = focused?.matches(':focus-visible') ? focused : undefined;
         below.scrolled = this._scrolled();
         for (const node of below.nodes) node.style.display = 'none';
         const arrow = el('ha-icon-button-prev', '', { slot: 'headerNavigationIcon' });
         arrow.addEventListener('click', () => this._goBack());
+        view.back = arrow;
         view.nodes.push(arrow);
       }
       this._views.push(view);
       this._dialog.append(...view.nodes);
       this._showTop();
       view.update(this._d);
+      if (below?.returnFocus) {
+        requestAnimationFrame(() => {
+          if (this._views.at(-1) !== view || !view.back.isConnected) return;
+          // In 2026.9 only the inner icon button delegates focus.
+          const root = view.back.shadowRoot;
+          const button = root.delegatesFocus ? view.back : root.querySelector('ha-icon-button');
+          button.focus({ preventScroll: true });
+        });
+      }
     }
 
-    _openPage({ rows: list, lines }, title) {
+    _openPage({ rows: list, lines, columns }, title) {
       const root = el('div', `page${lines ? ' lines' : ''}`);
+      if (columns) root.classList.add('columns');
       root.append(...list.map((row) => row.root));
       this._push({ title, nodes: [root], update: (d) => { for (const row of list) if (row.update) row.update(d); } });
     }
@@ -579,8 +669,8 @@
     _openEntity(tag, entityId, buttons = []) {
       const { hass } = this._d;
       const content = el(tag, '', { hass, entityId });
-      const name = this._nameOf(hass.states[entityId]);
-      this._push({ title: () => name, details: true, nodes: [content, ...buttons], update: (d) => { content.hass = d.hass; } });
+      const name = () => this._d.hass.states[entityId] ? this._nameOf(this._d.hass.states[entityId]) : this._d.name;
+      this._push({ title: name, entityId, details: true, nodes: [content, ...buttons], update: (d) => { content.hass = d.hass; } });
       return content;
     }
 
@@ -593,7 +683,8 @@
         return node;
       };
       const admin = !!hass.user && hass.user.is_admin;
-      const buttons = [button('history', 'mdi:chart-box-outline', () => this._openEntity('ha-more-info-history-and-logbook', entityId))];
+      const buttons = [];
+      if (showHistory(hass, entityId)) buttons.push(button('history', 'mdi:chart-box-outline', () => this._openEntity('ha-more-info-history-and-logbook', entityId)));
       if (admin) {
         buttons.push(button('settings', 'mdi:cog-outline', () => this.dispatchEvent(new CustomEvent('hass-more-info',
           { detail: { entityId, view: 'settings' }, bubbles: true, composed: true }))));
@@ -607,6 +698,10 @@
     _goBack() {
       for (const node of this._views.pop().nodes) node.remove();
       this._showTop();
+      const view = this._views.at(-1);
+      const target = view.returnFocus;
+      view.returnFocus = undefined;
+      if (target?.isConnected) target.focus({ preventScroll: true });
     }
 
     _showTop() {
@@ -628,8 +723,22 @@
     }
 
     _update(d) {
+      const old = this._d;
       this._d = d;
+      // Rows capture entity IDs and translated labels when built. Recreate them only when their
+      // structure changes, so ordinary state updates leave sliders and navigation alone.
+      const componentsChanged = ['history', 'logbook', 'recorder'].some((key) =>
+        old.hass.config.components.includes(key) !== d.hass.config.components.includes(key));
+      if (this._pages && (old.text !== d.text || old.structure !== d.structure || componentsChanged)) {
+        for (const view of this._views) for (const node of view.nodes) node.remove();
+        this._views = [];
+        this._start();
+        return;
+      }
+      while (this._views.some(({ entityId }) => entityId && (!d.hass.states[entityId] || componentsChanged ||
+          old.hass.locale.language !== d.hass.locale.language))) this._goBack();
       for (const view of this._views) view.update(d);
+      this._dialog.headerTitle = this._views.at(-1).title();
     }
 
     _call(domain, service, data) {
@@ -706,20 +815,29 @@
       return { tap: run('tap', tap), hold: run('hold'), double_tap: run('double_tap') };
     }
 
+    _tileIconLabel(name, defaultAction, i18n = this._hass) {
+      const action = this._config.icon_tap_action?.action ?? defaultAction;
+      return action === 'toggle' ? i18n.localize('ui.card.tile.icon_toggle', { name }) || name : name;
+    }
+
     _arrange(card, row) {
       card.append(row.root);
       const { inline, below, columns } = this._layout;
-      card.classList.toggle('two-lines', inline.length > 0 && below.length > 0);
-      card.classList.toggle('fixed', this._place === 'grid' && (this._config.grid_options || {}).rows !== 'auto');
+      row.root.featurePosition = inline.length ? 'inline' : 'bottom';
+      row.root.fixedInfoHeight = this._place === 'grid' && this._config.grid_options?.rows !== 'auto';
+      if (inline.length || below.length) {
+        card.setAttribute('role', 'group');
+        card.setAttribute('aria-labelledby', 'name');
+      }
       this._features = [];
       this._inline = inline.length ? this._featureList(inline, 'inline') : undefined;
       if (this._inline) row.root.append(this._inline);
-      if (below.length) card.append(this._featureList(below, 'bottom', columns));
+      if (below.length) row.root.append(this._featureList(below, 'bottom', columns));
     }
 
     // Home Assistant's own list of features, as in its tile.
     _featureList(features, position, columns = 1) {
-      const list = el('hui-card-features', 'features', { hass: this._hass, context: { entity_id: this._config.entity }, color: this._featureColor, position, columns, features });
+      const list = el('hui-card-features', 'features', { slot: position === 'inline' ? 'features-inline' : 'features', hass: this._hass, context: { entity_id: this._config.entity }, color: this._featureColor, position, columns, features });
       this._features.push(list);
       return list;
     }
@@ -796,7 +914,7 @@
     get _canOpen() { return !!this.data && !this.data.error; }
 
     // Also for the pop-up, even if this tile is no longer on the page.
-    read(hass) { return this._read(hass, this._config); }
+    read(hass, config = this._config) { return this._read(hass, config); }
 
     refresh() {
       if (!this._config || !this._hass) return;
@@ -814,13 +932,15 @@
       }
       if (!this._row) this._build();
       const look = this._look(d);
-      this._row.update({ hass: this._hass, name: d.name, state: this._config.hide_state ? undefined : stateContent(d, this._config), problems: problemsOnTile(d, this._config), ...look });
+      this._row.update({ hass: this._hass, name: d.name, iconLabel: this._tileIconLabel(d.name, this.constructor.iconAction),
+        state: this._config.hide_state ? undefined : stateContent(d, this._config), problems: problemsOnTile(d, this._config), ...look });
       // For the frame of the card and the features below the row.
       this._card.style.setProperty('--color', look.color);
+      this._checkLink();
     }
 
     _build() {
-      this._row = new Row({ onInfo: this._presses('', () => this.open()), onIcon: this._presses('icon_', () => this._pressIcon()) });
+      this._row = new Row({ tile: true, onInfo: this._presses('', () => this.open()), onIcon: this._presses('icon_', () => this._pressIcon()) });
       this._card = el('ha-card');
       this._arrange(this._card, this._row);
       this.shadowRoot.replaceChildren(el('style', '', { textContent: STYLE }), this._card);
@@ -840,6 +960,7 @@
     // Home Assistant's own list of state contents has no room for those of the card.
     { name: 'state_content', visible: { field: 'hide_state', operator: 'not_eq', value: true },
       selector: { select: { multiple: true, reorder: true, mode: 'dropdown', options: Object.entries(STATE_CONTENT).map(([value, key]) => ({ value, label: text[key] })) } } },
+    { name: 'deep_link', selector: { text: {} } },
     { name: 'show_problems', selector: { boolean: {} } },
   ].filter(({ name }) => !without.includes(name)));
   const interactionsSection = () => section('interactions', 'mdi:gesture-tap', [
@@ -851,8 +972,8 @@
 
   // The labels and helper texts of these sections, with those of the card. Without one, Home Assistant's own is used.
   const fieldTexts = (text, labels = {}, helpers = {}) => {
-    const label = { entity: text.entity, state_content: text.stateContent, hide_state: text.hideState, show_problems: text.showProblems, ...labels };
-    const helper = { state_content: text.content, show_problems: text.problemsHint, tap_action: text.tap, icon_tap_action: text.tap, ...helpers };
+    const label = { deep_link: text.deepLink, entity: text.entity, state_content: text.stateContent, hide_state: text.hideState, show_problems: text.showProblems, ...labels };
+    const helper = { deep_link: text.deepLinkHint, state_content: text.content, show_problems: text.problemsHint, tap_action: text.tap, icon_tap_action: text.tap, ...helpers };
     return { computeLabel: ({ name }) => label[name], computeHelper: ({ name }) => helper[name] };
   };
 
@@ -949,12 +1070,18 @@
       content.append(this._list, this._position, ...this._moreOfFeatures());
       const panel = el('ha-expansion-panel', '', { outlined: true, header: this._hass.localize('ui.panel.lovelace.editor.card.generic.features') });
       panel.append(el('ha-icon', '', { slot: 'leading-icon', icon: 'mdi:list-box' }), content);
-      this.attachShadow({ mode: 'open' }).append(el('style', '', { textContent: EDITOR_STYLE }), ...sections, panel);
+      (this.shadowRoot || this.attachShadow({ mode: 'open' })).replaceChildren(el('style', '', { textContent: EDITOR_STYLE }), ...sections, panel);
     }
 
     _update() {
       if (!this._config || !this._hass) return;
-      if (!this.shadowRoot) this._build();
+      const language = this._hass.locale.language;
+      if (!this.shadowRoot || language !== this._language) {
+        this._language = language;
+        this._text = textFor(language);
+        this._key = undefined;
+        this._build();
+      }
       const { features, position } = featuresOf(this._config);
       for (const form of [...this._forms, this._position]) form.hass = this._hass;
       for (const form of this._forms) form.data = this._config;
@@ -973,6 +1100,42 @@
       if (this._fill) this._fill();
     }
   }
+  // Optional for tiles with a dialog. Home Assistant uses location-changed for its
+  // own navigation. A direct link can arrive before either the tile or its data.
+  const linkEvents = ['location-changed', 'hashchange', 'popstate'];
+  const WithDeepLink = (Base) => class extends Base {
+    connectedCallback() {
+      super.connectedCallback();
+      for (const event of linkEvents) window.addEventListener(event, this._checkLink);
+      this._checkLink();
+    }
+
+    disconnectedCallback() {
+      for (const event of linkEvents) window.removeEventListener(event, this._checkLink);
+      cancelAnimationFrame(this._linkFrame);
+      this._linkFrame = undefined;
+      super.disconnectedCallback();
+    }
+
+    _checkLink = () => {
+      if (!this._config?.deep_link || !location.hash || !this.isConnected || !this._canOpen || this._linkFrame !== undefined) return;
+      // Let the view finish mounting, then recheck in case navigation replaced it.
+      this._linkFrame = requestAnimationFrame(() => {
+        this._linkFrame = undefined;
+        const link = this._config.deep_link;
+        if (!this._canOpen || typeof link !== 'string' || !location.hash) return;
+        const url = new URL(location.href);
+        const hash = url.hash;
+        url.hash = link.trim();
+        if (url.hash !== hash) return;
+        // Consume once before HA pushes its dialog history entry. Back and close
+        // then return to the view without opening the dialog again.
+        url.hash = '';
+        history.replaceState(history.state, '', url);
+        this.open();
+      });
+    };
+  };
 
   // Keep the translations for each label together.
   const translations = {
@@ -1018,7 +1181,8 @@
     half: ['Half load', 'Halbe Beladung', 'Media carga', 'Demi-charge', 'Mezzo carico', 'Halve belading'],
     speed: ['Speed Perfect', 'Speed Perfect', 'Speed Perfect', 'Speed Perfect', 'Speed Perfect', 'Speed Perfect'],
     estimate: ['Estimated duration {n}', 'Geschätzte Dauer {n}', 'Duración estimada {n}', 'Durée estimée {n}', 'Durata stimata {n}', 'Geschatte duur {n}'],
-    estimatedEnd: ['Estimated finish {n}', 'Voraussichtliches Ende {n}', 'Fin estimado {n}', 'Fin prévue à {n}', 'Fine prevista {n}', 'Verwacht klaar om {n}'],
+    durationLabel: ['Est. duration', 'Gesch. Dauer', 'Duración est.', 'Durée estimée', 'Durata stimata', 'Geschatte duur'],
+    estimatedEnd: ['Est. end time', 'Vorauss. Ende', 'Fin estimado', 'Fin prévue', 'Fine prevista', 'Verwacht einde'],
     finishIn: ['Finish in', 'Fertig in', 'Finalizar en', 'Fin dans', 'Fine tra', 'Klaar over'],
     durations: ['Allowed durations', 'Erlaubte Zeiten', 'Duraciones permitidas', 'Durées autorisées', 'Durate consentite', 'Toegestane tijden'],
     durationHint: ['Leave empty for all durations. Off stays available.', 'Leer lassen für alle Zeiten. Aus bleibt verfügbar.', 'Deja en blanco para todas las duraciones. Apagado sigue disponible.', 'Laissez vide pour toutes les durées. Arrêt reste disponible.', 'Lascia vuoto per tutte le durate. Spento resta disponibile.', 'Laat leeg voor alle tijden. Uit blijft beschikbaar.'],
@@ -1084,7 +1248,6 @@
     confirm: ['Confirm', 'Bestätigen', 'Confirmar', 'Confirmer', 'Conferma', 'Bevestigen'],
     cancel: ['Cancel', 'Abbrechen', 'Cancelar', 'Annuler', 'Annulla', 'Annuleren'],
     commandFailed: ['The dryer did not accept the command.', 'Der Trockner hat den Befehl nicht angenommen.', 'La secadora no aceptó la orden.', 'Le sèche-linge a refusé la commande.', 'L’asciugatrice non ha accettato il comando.', 'De droger heeft de opdracht geweigerd.'],
-    options: ['Options', 'Optionen', 'Opciones', 'Options', 'Opzioni', 'Opties'],
     fine: ['Fine adjustments', 'Feineinstellungen', 'Ajustes finos', 'Réglages fins', 'Regolazioni fini', 'Fijnafstelling'],
     soundDisplay: ['Sound and display', 'Ton und Anzeige', 'Sonido y pantalla', 'Son et affichage', 'Audio e display', 'Geluid en scherm'],
     unavailable: ['Unavailable', 'Nicht verfügbar', 'No disponible', 'Indisponible', 'Non disponibile', 'Niet beschikbaar'],
@@ -1147,7 +1310,7 @@
       || (key === 'binary_sensor_connection' && (entry.translation_key === 'connection' || entry.unique_id?.endsWith('-connection'))));
   const localEntries = (hass, entity) => {
     const device = hass.entities?.[entity]?.device_id;
-    return device ? Object.values(hass.entities).filter((entry) => entry.device_id === device && entry.platform === INTEGRATION && !entry.disabled_by && !entry.hidden_by) : [];
+    return device ? Object.values(hass.entities).filter((entry) => entry.device_id === device && entry.platform === INTEGRATION && !entry.disabled_by && !entry.hidden && !entry.hidden_by) : [];
   };
 
   function isDryer(hass, entity) {
@@ -1167,7 +1330,7 @@
       const id = override && domainsFor(key).includes(domainOf(override))
         && (!candidates.length || entries.some((entry) => entry.entity_id === override)) ? override
         : candidates.map((candidate) => entries.find((entry) => metadataMatches(entry, candidate))?.entity_id).find(Boolean);
-      return [key, id && !hass.entities?.[id]?.hidden_by && !hass.entities?.[id]?.disabled_by ? id : undefined];
+      return [key, id && !hass.entities?.[id]?.hidden && !hass.entities?.[id]?.hidden_by && !hass.entities?.[id]?.disabled_by ? id : undefined];
     }));
   }
 
@@ -1244,14 +1407,6 @@
     return clockTime(hass, end);
   }
 
-  function clockTime(hass, end) {
-    const clock = hass.locale?.time_format;
-    return new Intl.DateTimeFormat(clock === 'language' ? hass.locale?.language : undefined, {
-      hour: 'numeric', minute: '2-digit', hour12: clock === '12' ? true : clock === '24' ? false : undefined,
-      timeZone: hass.locale?.time_zone === 'server' ? hass.config?.time_zone : undefined,
-    }).format(end);
-  }
-
   function readDryer(hass, config) {
     const operation = hass.states[config.entity];
     if (!operation) return { error: MISSING_ENTITY };
@@ -1283,9 +1438,10 @@
     const problems = bySeverity(issues);
     const cycle = ['run', 'pause', 'actionrequired', 'error', 'aborting', 'delayedstart'].includes(op) && connected && !off;
     const time = duration(entities.remaining);
-    const remainingText = ['drying', 'paused'].includes(status) && time !== undefined
-      ? put(text.left, time === 0 ? formatNumber(0, hass.locale?.language, { style: 'unit', unit: 'minute' })
-        : formatMinutes(Math.ceil(time / 60000), hass.locale?.language)) : '';
+    const timeLeft = ['drying', 'paused'].includes(status) && time !== undefined
+      ? time === 0 ? formatNumber(0, hass.locale?.language, { style: 'unit', unit: 'minute' })
+        : formatMinutes(Math.ceil(time / 60000), hass.locale?.language) : '';
+    const remainingText = timeLeft ? put(text.left, timeLeft) : '';
     const end = status === 'drying' ? endTime(hass, entities.ends_at, time, entities.remaining) : '';
     const endText = end ? put(text.endsAt, end) : '';
     const program = raw(entities.program);
@@ -1324,9 +1480,11 @@
     const mainStatus = status === 'drying' ? join(remainingText || text.drying, endText)
       : status === 'paused' ? join(text.paused, remainingText) : text[status];
     return {
-      hass, config, ids, entities, mapping, operation, connected, off, op, status, text, problems, allowed, startHint, remoteBlock, preview, quick, program, programName,
+      hass, config, ids, entities, mapping, operation, connected, off, op, status, text,
+      // Dryer rows resolve their entities on each update. Mapping changes need no page rebuild.
+      problems, allowed, startHint, remoteBlock, preview, quick, program, programName,
       cycle, wrinkleRun, progress: status === 'done' ? 100 : cycle && op !== 'delayedstart' && currentProgress ? Math.floor(progress) : undefined,
-      remainingText, endText, open: connected && !off && open, reload: status === 'drying' && !open && reload, recommendation,
+      timeLeft, end, remainingText, endText, open: connected && !off && open, reload: status === 'drying' && !open && reload, recommendation,
       tileStatus: config.show_problems !== false && problems.length ? problems[0].name : mainStatus,
       color: cssColor(config.color) || COLOR,
       name: config.name ? nameFor(hass, operation, config) : hass.devices?.[hass.entities?.[config.entity]?.device_id]?.name_by_user
@@ -1341,10 +1499,7 @@
     .dryer-main .name, .dryer-options .name, .dryer-device .name { white-space: normal; overflow-wrap: anywhere; }
     .dryer-finish { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
     .dryer-finish ha-control-select-menu { --control-select-menu-padding: 4px; }
-    .dryer-estimate { display: flex; gap: 12px; margin-top: 8px; color: var(--secondary-text-color); font-size: 13px; }
-    .dryer-estimate > div { flex: 1; display: flex; flex-direction: column; justify-content: space-between; gap: 3px; overflow-wrap: anywhere; }
-    .dryer-estimate strong { color: var(--color); font-size: 17px; font-weight: 600; }
-    .dryer-labels { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+    ${headingStyle('dryer')}
     .dryer-cycle { --expansion-panel-summary-padding: 0; --expansion-panel-content-padding: 0; }
     .dryer-cycle ha-tile-icon { --tile-color: var(--color); }
     .dryer-cycle ha-tile-info { margin-inline-start: 10px; min-width: 0; }
@@ -1352,12 +1507,12 @@
     .dryer-cycle-body { display: grid; gap: 12px; padding-top: 12px; }
     .dryer-data { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 18px; }
     .dryer-data .state { white-space: normal; overflow-wrap: anywhere; }
-    .dryer-heading { display: flex; gap: 12px; align-items: center; min-height: 56px; padding: 3px 0; }
-    .dryer-heading .status-icon { display: grid; place-items: center; flex: 0 0 40px; height: 40px; border-radius: 50%;
-      color: var(--status-color); background: color-mix(in srgb, var(--status-color) 20%, transparent); }
-    .dryer-heading h2 { margin: 0; font-size: 20px; font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
+    .dryer-heading { --reading-width: 64%; }
+    @media (max-width: 365px) {
+      .dryer-estimate > div { gap: 5px; }
+      .dryer-estimate strong { max-width: 70%; font-size: 16px; }
+    }
     .dryer-heading.problem h2 { color: var(--status-color); }
-    .dryer-heading p { margin: 4px 0 0; color: var(--secondary-text-color); font-size: 13px; line-height: 18px; }
     .dryer-heading .indicators { margin-inline-start: auto; display: flex; flex: none; gap: 4px; }
     .dryer-actions { display: flex; gap: 10px; }
     .dryer-actions[slot="footer"] { justify-content: flex-end; flex-wrap: wrap; }
@@ -1603,7 +1758,8 @@
 
   class DryerDialog extends PagesDialog {
     _pages(d) {
-      return { ...(OPTIONS.some((key) => d.mapping[key]) ? { options: [this._optionsPage, d.text.options] } : {}),
+      const settings = OPTIONS.some((key) => d.mapping[key]) && [this._optionsPage, d.text.settings];
+      return { settings, options: settings,
         device: [this._devicePage, d.text.device] };
     }
 
@@ -1638,7 +1794,7 @@
       this._update(d);
     }
 
-    readCurrent() { return this.params.tile.read(this._hass); }
+    readCurrent() { return this.params.tile.read(this._hass, this.params.config); }
     pendingProgram(key) { return !!this._programPending && PROGRAM_SETTINGS.includes(key); }
 
     beginProgram(value) {
@@ -1787,22 +1943,26 @@
         root.style.setProperty('--status-color', problem ? problemColor(problem) : d.off || !d.connected ? OFF : d.color);
         root.classList.toggle('problem', !!problem);
         icon.icon = problem?.icon || STATUS_ICONS[status] || 'mdi:tumble-dryer';
-        title.textContent = problem?.name || (status === 'drying' && d.remainingText) || text[status];
+        title.textContent = problem?.name || text[status];
         subtitle.textContent = problem ? (status === 'errorState' ? text.dryingStopped : text[status])
-          : status === 'drying' ? join(text.drying, d.endText)
-          : status === 'paused' ? join(d.remainingText, text.onHold)
-          : status === 'ready' ? join(program.programName, program.recommendation)
+          : status === 'ready' ? join(program.programName, program.recommendation.replaceAll(' ', '\u00a0'))
+          : status === 'drying' ? d.programName
+          : status === 'paused' ? text.onHold
           : d.wrinkleRun ? text.drumTurns : '';
+        const running = status === 'drying' || status === 'paused';
+        const readings = status === 'ready' ? program.preview : running ? { estimate: d.timeLeft, estimatedEnd: d.end } : {};
         for (const { key, part, label, value } of estimates) {
-          const shown = !problem && status === 'ready' && program.preview[key];
+          const shown = !problem && readings[key];
           part.hidden = !shown;
-          label.textContent = shown ? put(text[key], '') : '';
+          const caption = key === 'estimatedEnd' ? text.estimatedEnd : running ? text.remaining : text.durationLabel;
+          label.textContent = shown ? caption + ' ' : '';
           value.textContent = shown || '';
         }
         preview.hidden = estimates.every(({ part }) => part.hidden);
         clearTimeout(this._clock);
-        if (!preview.hidden) this._clock = setTimeout(() => this.refresh(), 60000 - Date.now() % 60000);
+        if (status === 'ready' && !preview.hidden) this._clock = setTimeout(() => this.refresh(), 60000 - Date.now() % 60000);
         subtitle.hidden = !subtitle.textContent;
+        indicators.hidden = !d.open && !d.reload;
         door.hidden = !d.open;
         door.title = text.doorOpened;
         door.setAttribute('aria-label', text.doorOpened);
@@ -1932,9 +2092,9 @@
           root: entry.root, update: (next) => entry.update({ ...next, problems: next.problems.slice(1).map((p) => ({ ...p, st: p.st || next.operation })) }),
         })),
         divider(), ...this.settingRows(['program', 'target']), this.programNotice(['target']), this.cycleSettings(), divider(),
-        this._link(d.text.options, this._optionsPage.bind(this), (info) => {
+        this._link(d.text.settings, this._optionsPage.bind(this), (info) => {
           const wrinkle = setting(this._programPending?.previous ?? info, 'wrinkle').label;
-          return { name: info.text.options, icon: 'mdi:cog', hidden: !OPTIONS.some((key) => info.mapping[key]),
+          return { name: info.text.settings, icon: 'mdi:cog', hidden: !OPTIONS.some((key) => info.mapping[key]),
             state: wrinkle ? join(info.text.wrinkle, wrinkle) : '' };
         }),
         this._link(d.text.device, this._devicePage.bind(this), (info) => ({
@@ -1986,7 +2146,7 @@
         { root: graph, update: (d) => {
           const energy = d.entities.energy;
           const id = energy?.entity_id;
-          graph.hidden = !id || !['total', 'total_increasing'].includes(energy.attributes.state_class);
+          graph.hidden = !d.hass.config.components.includes('recorder') || !id || !['total', 'total_increasing'].includes(energy.attributes.state_class);
           if (graph.hidden) return;
           heading.textContent = d.text.dailyEnergy;
           if (shown?.id !== id) {
@@ -2063,7 +2223,7 @@
     }
   }
 
-  class DryerTile extends BaseTile {
+  class DryerTile extends WithDeepLink(BaseTile) {
     static domain = 'sensor';
     static example = 'the operation state of a local dryer';
     static controls = ['toggle', 'select-options', 'numeric-input'];
@@ -2091,7 +2251,8 @@
 
   class DryerTileEditor extends TileEditor {
     _sections() {
-      const text = editorText();
+      this._selectorKey = this._programKey = undefined;
+      const text = this._text;
       this._labels = fieldTexts(text, { wrinkle_durations: text.durations, wrinkle_settings: text.wrinkle, confirm_program_change: text.confirmProgramChange, dryer_entities: text.entities,
         ...Object.fromEntries(Object.keys(ENTITY_KEYS).map((key) => [key, key === 'estimate' ? put(text.estimate, '').trim() : text[key] || text[ENTITY_LABELS[key]]])) },
         { wrinkle_durations: text.durationHint, confirm_program_change: text.programMayStart, dryer_entities: text.entitiesHint });
@@ -2126,7 +2287,7 @@
       const key = JSON.stringify([st?.entity_id, ids, this._hass.language]);
       if (this._programKey !== key) {
         this._programKey = key;
-        this._programList.replaceChildren(el('span', '', { textContent: editorText().programHint }));
+        this._programList.replaceChildren(el('span', '', { textContent: this._text.programHint }));
         this._programFields = ids.map((id) => {
           const label = programLabel(this._hass, st, id);
           const field = this._form([{ name: 'name', selector: { text: {} } }], ({ name }) => this._changeProgram(id, { name }));
@@ -2149,7 +2310,7 @@
         field.data = { name: entry?.name };
         toggle.checked = entry?.enabled !== false;
         star.disabled = !toggle.checked;
-        star.label = join(editorText().favorite, entry?.name || label);
+        star.label = join(this._text.favorite, entry?.name || label);
         star.setAttribute('aria-pressed', String(!!entry?.favorite));
         icon.icon = entry?.favorite ? 'mdi:star' : 'mdi:star-outline';
       }
@@ -2174,7 +2335,7 @@
         this._entityField = { ...this._entityField, selector: { entity: { include_entities: ids } } };
         this._overrides = { ...this._overrides, schema: this._overrideFields.map((field) => ['ends_at', 'last_load'].includes(field.name) ? field
           : { ...field, selector: { entity: { ...field.selector.entity, include_entities: siblings.filter((id) => domainsFor(field.name).includes(id.split('.')[0])) } } }) };
-        this._forms[0].schema = [this._entityField, contentSection(editorText())];
+        this._forms[0].schema = [this._entityField, contentSection(this._text)];
         this._forms[1].schema = this._wrinkle ? [this._wrinkle, this._overrides] : [this._overrides];
       }
       this._forms[0].data = this._shown(this._config);

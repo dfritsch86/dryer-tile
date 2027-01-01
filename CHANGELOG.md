@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0 (2027-01-01)
+
+- Keep the program and dryer readings side by side with shorter time labels.
+- Open the dryer dialog from a dashboard link or notification with an optional deep link.
+- Keep the tile and dialog up to date as entities change. Respect custom tap actions and restore keyboard focus when navigating the dialog.
+
 ## 0.1.0
 
 - Show dryer status, remaining time, and available pause and resume actions.

@@ -1,10 +1,10 @@
 # Dryer Tile
 
-Dryer Tile shows the current cycle in a compact Home Assistant tile. Tap it to open the dryer controls, options, and energy history.
+Dryer Tile shows the current cycle in a compact Home Assistant tile. Tap it to open the dryer controls, settings, and energy history.
 
 **Made for** dryers connected through the local [Home Connect Direct](https://github.com/Asmir1975/homeconnect_direct) integration (`homeconnect_ws`). The cloud Home Connect integration uses different entities.
 
-<img src="https://raw.githubusercontent.com/dfritsch86/dryer-tile/main/images/demo.gif" width="309" alt="Opening Dryer Tile, expanding cycle settings and visiting Options and Device">
+<img src="https://raw.githubusercontent.com/dfritsch86/dryer-tile/main/images/demo.gif" width="309" alt="Opening Dryer Tile, expanding cycle settings and visiting Settings and Device">
 
 | Light | Dark |
 | --- | --- |
@@ -51,6 +51,10 @@ Open **Programs** in the visual editor to rename programs or hide them from the 
 | --- | --- |
 | <img src="https://raw.githubusercontent.com/dfritsch86/dryer-tile/main/images/names.png" width="350" alt="Naming and starring programs"> | <img src="https://raw.githubusercontent.com/dfritsch86/dryer-tile/main/images/favorites.png" width="350" alt="Two favorites pinned above other programs"> |
 
+## Open from a badge or notification
+
+Under **Content → Deep link**, enter a unique name such as `dryer` (YAML option `deep_link: dryer`). Add `#dryer` to the URL of the view containing the tile, for example `/dashboard-home/laundry#dryer`. Use that path as the badge’s navigation path or the notification’s destination. The tile opens its dialog once and removes the fragment. Leave the field empty to disable this behavior.
+
 ## The pop-up
 
 Tap **Cycle settings** below the drying target to adjust Gentle, Half load, Speed Perfect and Finish in. The collapsed row summarizes active settings.
@@ -65,7 +69,7 @@ While the dryer is ready, **Estimated duration** follows the selected program’
 
 Enable the optional **Finish in** number in Home Assistant to schedule a finish. Choose hours first, then minutes. Choosing a different hour selects its first valid minute. Nine hours means the cycle should finish nine hours after you press Start. To clear a delay, return to the program duration or zero where the dryer supports it. The card sends the selected value to the dryer and runs no background timer.
 
-**Options** shows wrinkle guard, child lock, all supported fine adjustments, sound, and display settings. Some dryers advertise durations they reject. In the card editor, open **Wrinkle guard** and pick the allowed durations, for example 60 and 120 minutes. Leave the list empty for all reported durations. Off stays available whenever the dryer offers it. In YAML the same example is `wrinkle_durations: [min60, min120]`. A switch is used when the timer is absent or you choose the switch in **Entity overrides**. Changing the switch can wake the dryer.
+**Settings** shows wrinkle guard, child lock, all supported fine adjustments, sound, and display settings. Some dryers advertise durations they reject. In the card editor, open **Wrinkle guard** and pick the allowed durations, for example 60 and 120 minutes. Leave the list empty for all reported durations. Off stays available whenever the dryer offers it. In YAML the same example is `wrinkle_durations: [min60, min120]`. A switch is used when the timer is absent or you choose the switch in **Entity overrides**. Changing the switch can wake the dryer.
 
 <img src="https://raw.githubusercontent.com/dfritsch86/dryer-tile/main/images/durations.png" width="350" alt="Selecting the wrinkle guard durations supported by the dryer">
 
@@ -77,14 +81,14 @@ Remote control allows commands in general. Remote start separately permits start
 
 ### Open it from elsewhere
 
-Use a `fire-dom-event` action on the same dashboard page as the tile. The optional page is `options` or `device`.
+Use a `fire-dom-event` action on the same dashboard page as the tile. The optional page is `settings` or `device`. Existing links to `options` still open Settings.
 
 ```yaml
 tap_action:
   action: fire-dom-event
   dryer_tile:
     entity: sensor.example_dryer_operation_state
-    page: options
+    page: settings
 ```
 
 ## How it behaves
